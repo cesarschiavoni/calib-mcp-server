@@ -12,8 +12,8 @@ export const CONFIG = {
   mcpEndpoint: 'https://mcp.calibmcp.com/mcp',
   supportEmail: 'support@calibmcp.com',
   utmCampaign: 'calib_mcp',
-  /** Replace with the token issued by OpenAI Platform during domain verification. */
-  openaiAppsChallenge: 'PENDING_OPENAI_APPS_CHALLENGE_TOKEN'
+  /** Token issued by OpenAI Platform during domain verification. */
+  openaiAppsChallenge: 'SKnmQOgn8-EN7izjEu6xt_TSVlzS-4CdJsCpGTpItDE'
 } as const;
 
 export const UTM_QUERY = `utm_source=mcp&utm_medium=ai_agent&utm_campaign=${CONFIG.utmCampaign}`;
