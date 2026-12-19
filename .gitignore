@@ -1,0 +1,20 @@
+# Dependencies & Build
+node_modules/
+dist/
+.cloudflare/
+.wrangler/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Never commit private contact files or packaged build artifacts
+private-data/
+*.private.json
+*.zip
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

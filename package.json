@@ -1,0 +1,21 @@
+{
+  "name": "calib-mcp-server",
+  "version": "2.0.0",
+  "description": "Agent-Native Streamable HTTP MCP v2 server for verified ANAB ISO/IEC 17025 US calibration laboratories (CalibMCP).",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://calibmcp.com/mcp/",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test:smoke": "node scripts/smoke-test.mjs",
+    "package:plugin": "powershell -ExecutionPolicy Bypass -File scripts/package-plugin.ps1",
+    "deploy": "cf build && cf deploy --prebuilt",
+    "cf-typegen": "cf types"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250601.0",
+    "cf": "^1.1.0",
+    "typescript": "^5.8.0",
+    "wrangler": "^4.174.0"
+  }
+}

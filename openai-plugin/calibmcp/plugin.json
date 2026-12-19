@@ -1,0 +1,105 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "calibmcp",
+  "version": "1.0.0",
+  "description": "Search and verify 446 ANAB-accredited ISO/IEC 17025:2017 US calibration laboratories with official Scope PDFs and submit structured calibration RFQs directly from AI chat.",
+  "author": {
+    "name": "CalibMCP",
+    "email": "support@calibmcp.com",
+    "url": "https://calibmcp.com"
+  },
+  "homepage": "https://calibmcp.com/mcp/",
+  "license": "MIT",
+  "keywords": [
+    "iso-17025",
+    "calibration",
+    "metrology",
+    "anab",
+    "quality-assurance",
+    "rfq",
+    "manufacturing"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "CalibMCP",
+        "shortDescription": "ISO 17025 lab finder & RFQ",
+        "longDescription": "CalibMCP connects engineers, procurement teams, and quality managers to 446 verified ANAB-accredited ISO/IEC 17025:2017 US calibration laboratories across 43 headquarters states (45 states including 98 US satellite sites) and 10 calibration disciplines. Search by state, discipline, or instrument type, verify live accreditation status and expiration dates with direct links to official ANAB Scope PDFs, and submit structured calibration RFQs without leaving the conversation.",
+        "developerName": "CalibMCP",
+        "category": "Productivity",
+        "capabilities": [
+          "Search ISO 17025 labs & scopes",
+          "Verify certs & submit RFQs"
+        ],
+        "websiteURL": "https://calibmcp.com/mcp/",
+        "supportURL": "https://calibmcp.com/mcp/",
+        "privacyPolicyURL": "https://calibmcp.com/privacy/",
+        "termsOfServiceURL": "https://calibmcp.com/terms/",
+        "defaultPrompt": [
+          "Find active ISO/IEC 17025 dimensional calibration labs in Ohio with their Scope PDFs.",
+          "Verify the ANAB accreditation status of certificate L2186.",
+          "Which calibration disciplines and US states are covered in CalibMCP?"
+        ],
+        "brandColor": "#0A1D37",
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/logo.svg"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "List national ISO/IEC 17025 calibration lab coverage and disciplines",
+              "prompt": "How many US states and calibration disciplines are covered by CalibMCP's ANAB ISO/IEC 17025 directory?",
+              "tools_triggered": "list_calibration_states_and_disciplines",
+              "expected_behavior": "Calls list_calibration_states_and_disciplines and reports exact verified totals (446 labs, 423 active, 43 HQ states / 45 incl. satellites, 10 disciplines) with directory links."
+            },
+            {
+              "description": "Search active dimensional calibration labs in Ohio",
+              "prompt": "Find active ISO/IEC 17025 dimensional metrology calibration labs in Ohio and link their official ANAB Scope PDFs.",
+              "tools_triggered": "search_iso17025_labs",
+              "expected_behavior": "Calls search_iso17025_labs with state='OH', discipline='dimensional-metrology', active_only=true and returns up to Top 5 verified Ohio labs with cert numbers, expiration dates, and Scope PDF URLs."
+            },
+            {
+              "description": "Search by instrument keyword (torque wrench) in Texas",
+              "prompt": "Which active ANAB-accredited calibration labs in Texas cover torque wrenches?",
+              "tools_triggered": "search_iso17025_labs",
+              "expected_behavior": "Calls search_iso17025_labs with state='TX', keyword='torque wrench' and maps transparently to Mass and Mass Related with an anti-hallucination note to check Scope PDFs for exact ranges/CMCs."
+            },
+            {
+              "description": "Verify an active ANAB certificate number",
+              "prompt": "Verify ANAB ISO/IEC 17025 certificate L2186 and tell me when it expires.",
+              "tools_triggered": "verify_certificate_status",
+              "expected_behavior": "Calls verify_certificate_status with certificate_number='L2186' and returns Active status, expiration date, disciplines, and official ANAB Scope PDF URL."
+            },
+            {
+              "description": "Submit a structured calibration RFQ directly from chat",
+              "prompt": "Submit a calibration RFQ for Acme Precision (buyer Jane Doe, jane@acmeprecision.example) in OH 45215 for 6 digital calipers and 2 torque wrenches, targeting cert L2186, standard turnaround.",
+              "tools_triggered": "submit_calibration_rfq",
+              "expected_behavior": "Calls submit_calibration_rfq, validates certificate L2186, stores the RFQ securely without exposing private emails, and returns an RFQ confirmation ID."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Unrelated consumer product shopping request",
+              "prompt": "What are the best wireless noise-canceling headphones under $200?"
+            },
+            {
+              "description": "Unrelated home repair question",
+              "prompt": "How do I bleed air out of a residential kitchen faucet?"
+            },
+            {
+              "description": "Unrelated travel itinerary request",
+              "prompt": "Plan a 3-day sightseeing itinerary in Kyoto for October."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "CalibMCP does not process payments or complete purchases inside ChatGPT. RFQ submissions are free informational quote requests queued for off-platform follow-up."
+      },
+      "publication": {
+        "countries": ["US"],
+        "release_notes": "Initial public release of CalibMCP MCP v2 covering 446 verified ANAB USA ISO/IEC 17025:2017 calibration labs with official Scope PDFs and chat-native RFQ submission."
+      }
+    }
+  }
+}

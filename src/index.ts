@@ -1,0 +1,832 @@
+import labsData from './data/labs.public.json';
+import summaryData from './data/summary.json';
+import { CONFIG, withUtm } from './config';
+
+interface SatelliteLocation {
+  name: string;
+  city: string;
+  state: string;
+  stateSlug: string;
+  zip: string;
+}
+
+interface PublicLab {
+  slug: string;
+  name: string;
+  city: string;
+  state: string;
+  stateName: string;
+  stateSlug: string;
+  zip: string;
+  addressLine: string;
+  certificateNumber: string;
+  standard: string;
+  accreditationStatus: string;
+  isActive: boolean;
+  effectiveThrough: string;
+  effectiveThroughIso: string | null;
+  disciplines: string[];
+  disciplineSlugs: string[];
+  additionalCategories: string[];
+  website: string;
+  scopePdfUrl: string;
+  certPdfUrl: string;
+  satelliteCount: number;
+  satellites: SatelliteLocation[];
+  source: string;
+  verifiedAt: string;
+}
+
+interface StateSummary {
+  code: string;
+  name: string;
+  slug: string;
+  hqLabCount: number;
+  activeHqLabCount: number;
+  nonActiveHqLabCount: number;
+  satelliteSiteCount: number;
+  externalSatelliteLabCount: number;
+  totalAccessibleLabCount: number;
+  disciplineCounts: Record<string, number>;
+}
+
+interface DisciplineSummary {
+  slug: string;
+  anabName: string;
+  shortName: string;
+  description: string;
+  labCount: number;
+  activeLabCount: number;
+  stateCounts: Record<string, number>;
+}
+
+interface SummaryData {
+  source: string;
+  sourceEndpoint: string;
+  ingestedAt: string;
+  verifiedDate: string;
+  standard: string;
+  totals: {
+    labs: number;
+    activeLabs: number;
+    nonActiveLabs: number;
+    hqStates: number;
+    statesInclSatellites: number;
+    satelliteLocations: number;
+    disciplines: number;
+    stateDisciplinePairs: number;
+    labsWithScopePdf: number;
+  };
+  statusCounts: Record<string, number>;
+  states: StateSummary[];
+  disciplines: DisciplineSummary[];
+}
+
+export interface Env {
+  LEADS_KV: {
+    put: (key: string, value: string, options?: { metadata?: Record<string, string | number | boolean> }) => Promise<void>;
+  };
+}
+
+const labs = labsData as unknown as PublicLab[];
+const summary = summaryData as unknown as SummaryData;
+
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
+const MAX_SEARCH_RESULTS = 5;
+
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version',
+  'Cache-Control': 'no-store'
+};
+
+const INSTRUMENT_TO_DISCIPLINE_HINT: Array<{ terms: string[]; disciplineSlug: string }> = [
+  { terms: ['torque', 'wrench', 'pressure', 'gauge', 'deadweight', 'force', 'load cell', 'balance', 'scale', 'mass', 'weight', 'pipette', 'vacuum', 'manometer', 'flow'], disciplineSlug: 'mass-force-pressure-torque' },
+  { terms: ['caliper', 'micrometer', 'cmm', 'dimension', 'length', 'gauge block', 'gage block', 'ring gage', 'plug gage', 'thread', 'optical comparator', 'bore', 'height gage', 'laser tracker'], disciplineSlug: 'dimensional-metrology' },
+  { terms: ['multimeter', 'dmm', 'oscilloscope', 'scope', 'voltage', 'current', 'resistance', 'ohm', 'capacitance', 'inductance', 'fluke', 'electrical', 'hipot', 'megger', 'power supply', 'clamp'], disciplineSlug: 'electrical-dc-low-frequency' },
+  { terms: ['thermocouple', 'rtd', 'thermometer', 'temperature', 'oven', 'chamber', 'freezer', 'incubator', 'humidity', 'hygrometer', 'dew point', 'ir camera', 'thermal', 'bath', 'autoclave', 'pyrometer'], disciplineSlug: 'thermodynamic-temperature' },
+  { terms: ['frequency', 'timer', 'stopwatch', 'tachometer', 'counter', 'clock', 'gpsdo', 'time', 'rpm', 'strobe'], disciplineSlug: 'time-and-frequency' },
+  { terms: ['ph', 'conductivity', 'gas', 'chemical', 'titration', 'viscometer', 'viscosity', 'refractometer', 'dissolved oxygen', 'brix', 'density'], disciplineSlug: 'chemical-quantities' },
+  { terms: ['rf', 'microwave', 'spectrum analyzer', 'vna', 'network analyzer', 'attenuator', 'antenna', 'power sensor', 'signal generator'], disciplineSlug: 'electrical-rf-microwave' },
+  { terms: ['accelerometer', 'vibration', 'sound', 'acoustic', 'microphone', 'decibel', 'spl', 'shaker', 'noise'], disciplineSlug: 'acoustics-and-vibration' },
+  { terms: ['lux', 'light', 'uv', 'irradiance', 'luminance', 'photometer', 'radiometer', 'spectrophotometer', 'colorimeter', 'gloss'], disciplineSlug: 'photometry-and-radiometry' },
+  { terms: ['radiation', 'dosimeter', 'geiger', 'ionizing', 'x-ray', 'survey meter', 'alpha', 'beta', 'gamma'], disciplineSlug: 'ionizing-radiation' }
+];
+
+const DISCIPLINE_BY_SLUG = new Map(summary.disciplines.map((d) => [d.slug, d]));
+const STATE_BY_CODE = new Map(summary.states.map((s) => [s.code, s]));
+
+const TOOLS = [
+  {
+    name: 'list_calibration_states_and_disciplines',
+    title: 'List US ISO/IEC 17025 States & Calibration Disciplines',
+    description:
+      'Return verified ANAB ISO/IEC 17025:2017 US calibration lab coverage across states (HQ and satellite locations) and all 10 official ANAB calibration disciplines, including active vs. non-active counts and direct CalibMCP directory URLs.',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        state: {
+          type: 'string',
+          description: 'Optional US state filter (2-letter code like TX, OH, CA, or full name like Texas) to inspect discipline counts in that state.'
+        }
+      }
+    }
+  },
+  {
+    name: 'search_iso17025_labs',
+    title: 'Search Verified US ISO/IEC 17025 Calibration Labs',
+    description:
+      'Find up to Top 5 verified ANAB ISO/IEC 17025:2017 US calibration laboratories by state, ANAB calibration discipline, or keyword (city, ZIP, lab name, additional category, or instrument term such as torque wrench, CMM, multimeter, or thermocouple). Returns certificate numbers, expiration dates, accreditation status, verified disciplines, and direct official ANAB Scope PDF URLs. Never returns private contact emails or fabricates CMC uncertainties.',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        state: {
+          type: 'string',
+          description: 'Optional US state filter (2-letter code like OH, CA, TX, or full state name like Ohio).'
+        },
+        discipline: {
+          type: 'string',
+          description:
+            'Optional calibration discipline slug or name (e.g. dimensional-metrology, mass-force-pressure-torque, electrical-dc-low-frequency, thermodynamic-temperature, time-and-frequency, chemical-quantities, electrical-rf-microwave, acoustics-and-vibration, photometry-and-radiometry, ionizing-radiation).'
+        },
+        keyword: {
+          type: 'string',
+          description:
+            'Optional keyword matching city, ZIP prefix, lab name, certificate number, additional ANAB category (e.g. 3D Measurement, Mechanical Testing), or instrument type (mapped transparently to ANAB discipline).'
+        },
+        active_only: {
+          type: 'boolean',
+          description: 'Filter to Active ANAB accreditations only (default: true). Set false to include Withdrawn/Inactive/Suspended records.'
+        },
+        include_satellites: {
+          type: 'boolean',
+          description: 'When filtering by state, also include labs headquartered elsewhere that maintain an ANAB-listed satellite site in that state (default: true).'
+        }
+      }
+    }
+  },
+  {
+    name: 'verify_certificate_status',
+    title: 'Verify ANAB ISO/IEC 17025 Certificate Status',
+    description:
+      'Look up the official ANAB accreditation status (Active, Suspended, Withdrawn, Voluntary Withdrawal, or Inactive), certificate effective_through date, accredited disciplines, US satellite branches, and official Scope PDF link by certificate number (e.g. L2186, ACT-1265.02) or laboratory name.',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        certificate_number: {
+          type: 'string',
+          description: 'ANAB certificate number (e.g. L2186, AC-1568, ACT-1265.02).'
+        },
+        lab_name: {
+          type: 'string',
+          description: 'Full or partial laboratory name to verify when certificate number is unknown.'
+        }
+      }
+    }
+  },
+  {
+    name: 'submit_calibration_rfq',
+    title: 'Submit Calibration Request for Quote (RFQ)',
+    description:
+      'Submit a structured ISO/IEC 17025 calibration RFQ directly to the CalibMCP dispatch queue without leaving the AI chat. Validates optional target ANAB certificate numbers against the official registry and stores the request securely for lab matching. No payment is charged and no unverified email addresses are exposed.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false
+    },
+    inputSchema: {
+      type: 'object',
+      required: ['company', 'contact_name', 'email', 'state', 'instruments_summary'],
+      properties: {
+        company: { type: 'string', description: 'Requesting company or organization name.' },
+        contact_name: { type: 'string', description: 'Full name of the buyer, engineer, or quality manager.' },
+        email: { type: 'string', description: 'Work email address to receive quote responses.' },
+        state: { type: 'string', description: 'US state where instruments are located (2-letter code or name).' },
+        zip: { type: 'string', description: 'Optional 5-digit US ZIP code for regional or onsite lab matching.' },
+        instruments_summary: {
+          type: 'string',
+          description: 'Description of instruments, quantities, required standard/ISO 17025 notes, and calibration points needed.'
+        },
+        target_lab_certificates: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional array of ANAB certificate numbers (e.g. ["L2186"]) to prioritize for quote routing.'
+        },
+        turnaround_needed: {
+          type: 'string',
+          enum: ['standard', 'expedited_5_days', 'emergency_48h', 'onsite'],
+          description: 'Preferred calibration turnaround or onsite service requirement.'
+        }
+      }
+    }
+  }
+];
+
+function logEvent(event: string, data: Record<string, unknown> = {}) {
+  console.log(JSON.stringify({ ts: new Date().toISOString(), service: CONFIG.serverName, event, ...data }));
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+  });
+}
+
+function jsonRpcResult(id: unknown, result: unknown): Response {
+  return jsonResponse({ jsonrpc: '2.0', id: id ?? null, result }, 200);
+}
+
+function jsonRpcError(id: unknown, code: number, message: string): Response {
+  return jsonResponse({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }, 200);
+}
+
+function toolOk(payload: Record<string, unknown>) {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+    structuredContent: payload
+  };
+}
+
+function toolErr(message: string) {
+  return {
+    isError: true,
+    content: [{ type: 'text', text: message }]
+  };
+}
+
+function normalizeStr(v: unknown): string {
+  return String(v ?? '').trim().toLowerCase();
+}
+
+function resolveState(raw: string): StateSummary | null {
+  const q = normalizeStr(raw);
+  if (!q) return null;
+  const upper = q.toUpperCase();
+  if (STATE_BY_CODE.has(upper)) return STATE_BY_CODE.get(upper)!;
+  return summary.states.find((s) => s.slug === q || s.name.toLowerCase() === q) || null;
+}
+
+function resolveDiscipline(raw: string): DisciplineSummary | null {
+  const q = normalizeStr(raw);
+  if (!q) return null;
+  const exact = summary.disciplines.find(
+    (d) => d.slug === q || d.anabName.toLowerCase() === q || d.shortName.toLowerCase() === q
+  );
+  if (exact) return exact;
+  const partial = summary.disciplines.find(
+    (d) => d.slug.includes(q) || d.anabName.toLowerCase().includes(q) || d.shortName.toLowerCase().includes(q)
+  );
+  if (partial) return partial;
+  for (const hint of INSTRUMENT_TO_DISCIPLINE_HINT) {
+    if (hint.terms.some((t) => q.includes(t))) {
+      return DISCIPLINE_BY_SLUG.get(hint.disciplineSlug) || null;
+    }
+  }
+  return null;
+}
+
+function inferDisciplinesFromKeyword(keyword: string): string[] {
+  const q = normalizeStr(keyword);
+  if (!q) return [];
+  const matched = new Set<string>();
+  for (const hint of INSTRUMENT_TO_DISCIPLINE_HINT) {
+    if (hint.terms.some((t) => q.includes(t))) {
+      matched.add(hint.disciplineSlug);
+    }
+  }
+  return Array.from(matched);
+}
+
+function daysUntilIso(isoDate: string | null): number | null {
+  if (!isoDate) return null;
+  const target = Date.parse(`${isoDate}T23:59:59Z`);
+  if (Number.isNaN(target)) return null;
+  const diffMs = target - Date.now();
+  return Math.ceil(diffMs / 86400000);
+}
+
+function formatLabSummary(lab: PublicLab, matchType?: 'hq' | 'satellite') {
+  const base: Record<string, unknown> = {
+    name: lab.name,
+    city: lab.city,
+    state: lab.state,
+    zip: lab.zip,
+    certificateNumber: lab.certificateNumber,
+    standard: lab.standard,
+    accreditationStatus: lab.accreditationStatus,
+    isActive: lab.isActive,
+    effectiveThrough: lab.effectiveThrough,
+    effectiveThroughIso: lab.effectiveThroughIso,
+    disciplines: lab.disciplines,
+    additionalCategories: lab.additionalCategories,
+    satelliteCount: lab.satelliteCount,
+    website: lab.website || null,
+    scopePdfUrl: lab.scopePdfUrl,
+    profileUrl: withUtm(`${CONFIG.origin}/labs/${lab.slug}/`),
+    source: lab.source,
+    verifiedAt: lab.verifiedAt
+  };
+  if (matchType) base.locationMatch = matchType;
+  return base;
+}
+
+async function handleToolCall(name: string, args: Record<string, unknown>, env: Env) {
+  if (name === 'list_calibration_states_and_disciplines') {
+    const rawState = typeof args.state === 'string' ? args.state.trim() : '';
+    if (rawState) {
+      const st = resolveState(rawState);
+      if (!st) {
+        return toolErr(
+          `No ANAB ISO/IEC 17025 calibration labs found for state "${rawState}". Available states: ${summary.states.map((s) => s.code).sort().join(', ')}.`
+        );
+      }
+      const disciplinesInState = summary.disciplines
+        .filter((d) => (st.disciplineCounts[d.slug] || 0) > 0)
+        .map((d) => ({
+          slug: d.slug,
+          anabName: d.anabName,
+          shortName: d.shortName,
+          accessibleLabsInState: st.disciplineCounts[d.slug] || 0,
+          directoryUrl: withUtm(`${CONFIG.origin}/iso-17025/${st.slug}/${d.slug}/`)
+        }));
+      return toolOk({
+        source: summary.source,
+        verifiedDate: summary.verifiedDate,
+        standard: summary.standard,
+        state: {
+          code: st.code,
+          name: st.name,
+          hqLabCount: st.hqLabCount,
+          activeHqLabCount: st.activeHqLabCount,
+          nonActiveHqLabCount: st.nonActiveHqLabCount,
+          satelliteSiteCount: st.satelliteSiteCount,
+          externalSatelliteLabCount: st.externalSatelliteLabCount,
+          totalAccessibleLabCount: st.totalAccessibleLabCount,
+          statePageUrl: withUtm(`${CONFIG.origin}/states/${st.slug}/`)
+        },
+        disciplines: disciplinesInState,
+        note: 'Counts reflect headquarters labs plus external labs with ANAB-listed US satellite branches in this state. Always check the official ANAB Scope PDF for exact measurement ranges and CMCs.'
+      });
+    }
+
+    return toolOk({
+      source: summary.source,
+      verifiedDate: summary.verifiedDate,
+      standard: summary.standard,
+      totals: summary.totals,
+      statusCounts: summary.statusCounts,
+      states: summary.states.map((s) => ({
+        code: s.code,
+        name: s.name,
+        hqLabCount: s.hqLabCount,
+        activeHqLabCount: s.activeHqLabCount,
+        satelliteSiteCount: s.satelliteSiteCount,
+        totalAccessibleLabCount: s.totalAccessibleLabCount,
+        statePageUrl: withUtm(`${CONFIG.origin}/states/${s.slug}/`)
+      })),
+      disciplines: summary.disciplines.map((d) => ({
+        slug: d.slug,
+        anabName: d.anabName,
+        shortName: d.shortName,
+        labCount: d.labCount,
+        activeLabCount: d.activeLabCount,
+        disciplinePageUrl: withUtm(`${CONFIG.origin}/disciplines/${d.slug}/`)
+      })),
+      directoryHomeUrl: withUtm(`${CONFIG.origin}/`),
+      antiHallucinationNote:
+        'Source data is ANAB USA ISO/IEC 17025:2017 Calibration Labs only (excludes A2LA/IAS/NVLAP/PJLA). No private emails or synthetic CMC uncertainties are returned.'
+    });
+  }
+
+  if (name === 'search_iso17025_labs') {
+    const rawState = typeof args.state === 'string' ? args.state.trim() : '';
+    const rawDiscipline = typeof args.discipline === 'string' ? args.discipline.trim() : '';
+    const rawKeyword = typeof args.keyword === 'string' ? args.keyword.trim() : '';
+    const activeOnly = args.active_only === undefined ? true : Boolean(args.active_only);
+    const includeSatellites = args.include_satellites === undefined ? true : Boolean(args.include_satellites);
+
+    let resolvedState: StateSummary | null = null;
+    if (rawState) {
+      resolvedState = resolveState(rawState);
+      if (!resolvedState) {
+        return toolErr(
+          `State "${rawState}" has no ANAB ISO/IEC 17025 calibration labs in the current directory. Available state codes: ${summary.states.map((s) => s.code).sort().join(', ')}.`
+        );
+      }
+    }
+
+    let resolvedDiscipline: DisciplineSummary | null = null;
+    if (rawDiscipline) {
+      resolvedDiscipline = resolveDiscipline(rawDiscipline);
+      if (!resolvedDiscipline) {
+        return toolErr(
+          `Discipline "${rawDiscipline}" not recognized. Available slugs: ${summary.disciplines.map((d) => d.slug).join(', ')}.`
+        );
+      }
+    }
+
+    const kw = normalizeStr(rawKeyword);
+    const inferredDisciplineSlugs = kw ? inferDisciplinesFromKeyword(kw) : [];
+
+    type ScoredLab = { lab: PublicLab; matchType: 'hq' | 'satellite'; score: number };
+    const matches: ScoredLab[] = [];
+
+    for (const lab of labs) {
+      if (activeOnly && !lab.isActive) continue;
+
+      let matchType: 'hq' | 'satellite' = 'hq';
+      if (resolvedState) {
+        const isHq = lab.state === resolvedState.code;
+        const hasSat = includeSatellites && lab.satellites.some((s) => s.state === resolvedState!.code);
+        if (!isHq && !hasSat) continue;
+        matchType = isHq ? 'hq' : 'satellite';
+      }
+
+      if (resolvedDiscipline && !lab.disciplineSlugs.includes(resolvedDiscipline.slug)) {
+        continue;
+      }
+
+      let score = matchType === 'hq' ? 20 : 10;
+      if (lab.isActive) score += 10;
+
+      if (kw) {
+        const haystack = [
+          lab.name,
+          lab.city,
+          lab.state,
+          lab.stateName,
+          lab.zip,
+          lab.certificateNumber,
+          ...lab.disciplines,
+          ...lab.additionalCategories,
+          ...lab.satellites.map((s) => `${s.name} ${s.city} ${s.state} ${s.zip}`)
+        ]
+          .join(' ')
+          .toLowerCase();
+
+        const directTextMatch = haystack.includes(kw);
+        const inferredDiscMatch = inferredDisciplineSlugs.some((slug) => lab.disciplineSlugs.includes(slug));
+
+        if (!directTextMatch && !inferredDiscMatch) continue;
+        if (directTextMatch) score += 40;
+        if (lab.city.toLowerCase().includes(kw)) score += 15;
+        if (lab.certificateNumber.toLowerCase() === kw) score += 60;
+        if (inferredDiscMatch) score += 15;
+      }
+
+      // Slightly prefer labs with broader verified scope and valid website
+      score += Math.min(lab.disciplines.length, 6);
+      if (lab.website) score += 2;
+
+      matches.push({ lab, matchType, score });
+    }
+
+    matches.sort((a, b) => b.score - a.score || a.lab.name.localeCompare(b.lab.name));
+    const topMatches = matches.slice(0, MAX_SEARCH_RESULTS);
+
+    const nextStepUrls: Record<string, string> = {
+      fullSearchableDirectory: withUtm(`${CONFIG.origin}/`)
+    };
+    if (resolvedState && resolvedDiscipline) {
+      nextStepUrls.stateDisciplinePage = withUtm(
+        `${CONFIG.origin}/iso-17025/${resolvedState.slug}/${resolvedDiscipline.slug}/`
+      );
+    }
+    if (resolvedState) {
+      nextStepUrls.statePage = withUtm(`${CONFIG.origin}/states/${resolvedState.slug}/`);
+    }
+    if (resolvedDiscipline) {
+      nextStepUrls.disciplinePage = withUtm(`${CONFIG.origin}/disciplines/${resolvedDiscipline.slug}/`);
+    }
+
+    const mappedHints = inferredDisciplineSlugs.map((slug) => DISCIPLINE_BY_SLUG.get(slug)?.anabName || slug);
+
+    return toolOk({
+      source: summary.source,
+      verifiedDate: summary.verifiedDate,
+      query: {
+        state: resolvedState ? resolvedState.code : null,
+        discipline: resolvedDiscipline ? resolvedDiscipline.slug : null,
+        keyword: rawKeyword || null,
+        keywordMappedToAnabDisciplines: mappedHints,
+        activeOnly,
+        includeSatellites
+      },
+      totalMatchingLabs: matches.length,
+      showingTop: topMatches.length,
+      results: topMatches.map((m) => formatLabSummary(m.lab, m.matchType)),
+      nextStepUrls,
+      antiHallucinationDisclaimer:
+        'Only verified ANAB metadata (certificate number, accreditation status, effective_through date, accredited discipline labels, and official Scope PDF URL) is returned. Specific CMC uncertainties and measurement ranges MUST be verified directly inside each linked ANAB Scope PDF before issuing a PO or audit record. No private lab emails are exposed; use submit_calibration_rfq to request quotes.'
+    });
+  }
+
+  if (name === 'verify_certificate_status') {
+    const certRaw = typeof args.certificate_number === 'string' ? args.certificate_number.trim() : '';
+    const labNameRaw = typeof args.lab_name === 'string' ? args.lab_name.trim() : '';
+    if (!certRaw && !labNameRaw) {
+      return toolErr('Provide at least certificate_number or lab_name to verify ANAB ISO/IEC 17025 status.');
+    }
+
+    const certNorm = certRaw.toLowerCase().replace(/\s+/g, '');
+    const nameNorm = labNameRaw.toLowerCase();
+
+    const matched = labs.filter((lab) => {
+      const labCert = lab.certificateNumber.toLowerCase().replace(/\s+/g, '');
+      const certHit = certNorm && (labCert === certNorm || labCert.includes(certNorm));
+      const nameHit = nameNorm && lab.name.toLowerCase().includes(nameNorm);
+      if (certNorm && nameNorm) return certHit && nameHit;
+      return Boolean(certHit || nameHit);
+    });
+
+    if (matched.length === 0) {
+      return toolOk({
+        found: false,
+        source: summary.source,
+        verifiedDate: summary.verifiedDate,
+        query: { certificate_number: certRaw || null, lab_name: labNameRaw || null },
+        message:
+          'No matching record found in the current ANAB USA ISO/IEC 17025:2017 Calibration Labs snapshot. This does NOT imply the certificate is invalid — the lab may be accredited by another body (e.g., A2LA, IAS, NVLAP, PJLA) or outside the USA.',
+        directoryUrl: withUtm(`${CONFIG.origin}/`)
+      });
+    }
+
+    return toolOk({
+      found: true,
+      matchCount: matched.length,
+      source: summary.source,
+      verifiedDate: summary.verifiedDate,
+      query: { certificate_number: certRaw || null, lab_name: labNameRaw || null },
+      records: matched.slice(0, 10).map((lab) => ({
+        ...formatLabSummary(lab),
+        certPdfUrl: lab.certPdfUrl || null,
+        daysUntilExpiration: lab.isActive ? daysUntilIso(lab.effectiveThroughIso) : null,
+        addressLine: lab.addressLine,
+        satellites: lab.satellites
+      })),
+      auditNote:
+        'Confirm live revocation or amendment updates directly against the official ANAB Scope PDF and search.anab.org prior to regulated ISO/FDA audits.'
+    });
+  }
+
+  if (name === 'submit_calibration_rfq') {
+    const company = String(args.company || '').trim().slice(0, 160);
+    const contactName = String(args.contact_name || '').trim().slice(0, 120);
+    const email = String(args.email || '').trim().toLowerCase();
+    const rawState = String(args.state || '').trim();
+    const zip = String(args.zip || '').trim().slice(0, 20);
+    const instrumentsSummary = String(args.instruments_summary || '').trim().slice(0, 2000);
+    const turnaroundNeeded = String(args.turnaround_needed || 'standard').slice(0, 40);
+    const rawTargetCerts = Array.isArray(args.target_lab_certificates) ? args.target_lab_certificates : [];
+
+    if (!company || !contactName || !instrumentsSummary) {
+      return toolErr('company, contact_name, and instruments_summary are required.');
+    }
+    if (!email.includes('@') || !email.includes('.') || email.length > 160) {
+      return toolErr('Invalid work email address.');
+    }
+    if (!rawState) {
+      return toolErr('state is required (2-letter US state code or full name).');
+    }
+
+    const st = resolveState(rawState);
+    const stateCode = st ? st.code : rawState.toUpperCase().slice(0, 20);
+
+    const requestedCerts = Array.from(
+      new Set(rawTargetCerts.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean))
+    ).slice(0, 10);
+
+    const matchedLabs = requestedCerts
+      .map((cert) => labs.find((l) => l.certificateNumber.toUpperCase() === cert))
+      .filter((l): l is PublicLab => Boolean(l));
+
+    const unmatchedCerts = requestedCerts.filter(
+      (cert) => !labs.some((l) => l.certificateNumber.toUpperCase() === cert)
+    );
+
+    const allowedTurnaround = new Set(['standard', 'expedited_5_days', 'emergency_48h', 'onsite']);
+    const safeTurnaround = allowedTurnaround.has(turnaroundNeeded) ? turnaroundNeeded : 'standard';
+
+    const now = new Date().toISOString();
+    const rfqId = `RFQ-${now.slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+
+    const record = {
+      rfqId,
+      source: 'mcp_agent',
+      leadType: 'calibration_rfq',
+      company,
+      contactName,
+      email,
+      state: stateCode,
+      zip,
+      instrumentsSummary,
+      targetLabCertificates: requestedCerts,
+      matchedCertificates: matchedLabs.map((l) => l.certificateNumber),
+      unmatchedCertificates: unmatchedCerts,
+      turnaroundNeeded: safeTurnaround,
+      createdAt: now
+    };
+
+    const kvKey = `rfq:${now}:${rfqId}`;
+    await env.LEADS_KV.put(kvKey, JSON.stringify(record), {
+      metadata: {
+        rfqId,
+        source: 'mcp_agent',
+        leadType: 'calibration_rfq',
+        state: stateCode,
+        turnaroundNeeded: safeTurnaround,
+        targetCertCount: requestedCerts.length
+      }
+    });
+
+    logEvent('rfq_submitted', { rfqId, state: stateCode, targetCertCount: requestedCerts.length, source: 'mcp_agent' });
+
+    const nextStepUrls: Record<string, string> = {
+      directoryHome: withUtm(`${CONFIG.origin}/`)
+    };
+    if (st) {
+      nextStepUrls.stateLabsDirectory = withUtm(`${CONFIG.origin}/states/${st.slug}/`);
+    }
+
+    return toolOk({
+      ok: true,
+      rfqId,
+      status: 'received_pending_dispatch',
+      chargedTodayUsd: 0,
+      company,
+      state: stateCode,
+      turnaroundNeeded: safeTurnaround,
+      matchedTargetLabs: matchedLabs.map((l) => ({
+        name: l.name,
+        city: l.city,
+        state: l.state,
+        certificateNumber: l.certificateNumber,
+        accreditationStatus: l.accreditationStatus,
+        scopePdfUrl: l.scopePdfUrl
+      })),
+      unmatchedTargetCertificates: unmatchedCerts,
+      receivedAt: now,
+      nextStepUrls,
+      message: `RFQ ${rfqId} recorded for ${company} (${stateCode}). Our dispatch queue will match your request with verified ISO/IEC 17025 labs without exposing your email publicly.`
+    });
+  }
+
+  return null;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    if (url.pathname === '/.well-known/openai-apps-challenge' && request.method === 'GET') {
+      return new Response(CONFIG.openaiAppsChallenge, {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+      });
+    }
+
+    // Web form lead / RFQ / Lab Claim ingestion (NO public GET route to protect privacy)
+    if ((url.pathname === '/lead' || url.pathname === '/lead/') && request.method === 'POST') {
+      try {
+        const data = (await request.json()) as Record<string, unknown>;
+        const email = String(data.email || '').trim().toLowerCase();
+        if (!email.includes('@') || !email.includes('.') || email.length > 160) {
+          return jsonResponse({ ok: false, error: 'Please provide a valid work email address.' }, 400);
+        }
+
+        const leadTypeRaw = String(data.leadType || 'web_rfq').slice(0, 60);
+        const now = new Date().toISOString();
+        const leadId = `${leadTypeRaw === 'lab_claim' ? 'CLM' : 'RFQ'}-${now.slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+
+        const record = {
+          leadId,
+          source: 'web_form',
+          leadType: leadTypeRaw,
+          email,
+          company: String(data.company || '').trim().slice(0, 160),
+          contactName: String(data.contactName || '').trim().slice(0, 120),
+          state: String(data.state || '').trim().slice(0, 40),
+          zip: String(data.zip || '').trim().slice(0, 20),
+          certificateNumber: String(data.certificateNumber || '').trim().slice(0, 60),
+          plan: String(data.plan || '').trim().slice(0, 80),
+          instrumentsSummary: String(data.instrumentsSummary || '').trim().slice(0, 2000),
+          turnaroundNeeded: String(data.turnaroundNeeded || 'standard').trim().slice(0, 40),
+          labSlug: String(data.labSlug || '').trim().slice(0, 100),
+          createdAt: now
+        };
+
+        await env.LEADS_KV.put(`lead:${now}:${leadId}`, JSON.stringify(record), {
+          metadata: {
+            leadId,
+            source: 'web_form',
+            leadType: leadTypeRaw,
+            state: record.state,
+            certificateNumber: record.certificateNumber
+          }
+        });
+
+        logEvent('web_lead_saved', { leadId, leadType: leadTypeRaw, state: record.state });
+        return jsonResponse({ ok: true, saved: true, leadId }, 200);
+      } catch {
+        return jsonResponse({ ok: false, error: 'Invalid JSON payload.' }, 400);
+      }
+    }
+
+    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/mcp' || url.pathname === '/mcp/')) {
+      return jsonResponse({
+        name: CONFIG.serverName,
+        version: CONFIG.serverVersion,
+        protocolVersions: SUPPORTED_PROTOCOL_VERSIONS,
+        protocol: 'MCP Streamable HTTP (JSON-RPC 2.0 POST)',
+        endpoint: CONFIG.mcpEndpoint,
+        documentation: `${CONFIG.origin}/mcp/`,
+        dataset: {
+          source: summary.source,
+          verifiedDate: summary.verifiedDate,
+          totalLabs: summary.totals.labs,
+          activeLabs: summary.totals.activeLabs,
+          hqStates: summary.totals.hqStates,
+          statesInclSatellites: summary.totals.statesInclSatellites,
+          disciplines: summary.totals.disciplines
+        },
+        tools: TOOLS.map((t) => ({ name: t.name, title: t.title, readOnly: t.annotations.readOnlyHint }))
+      });
+    }
+
+    if (request.method === 'POST' && (url.pathname === '/' || url.pathname === '/mcp' || url.pathname === '/mcp/')) {
+      try {
+        const body = (await request.json()) as { id?: unknown; method?: string; params?: Record<string, unknown> };
+        const { id, method, params } = body;
+
+        if (method === 'initialize') {
+          const reqVer = typeof params?.protocolVersion === 'string' ? params.protocolVersion : '';
+          const negotiated = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(reqVer)
+            ? reqVer
+            : reqVer
+              ? '2024-11-05'
+              : '2025-06-18';
+          logEvent('mcp_initialize', { reqVer, negotiated });
+          return jsonRpcResult(id, {
+            protocolVersion: negotiated,
+            capabilities: { tools: {} },
+            serverInfo: { name: CONFIG.serverName, version: CONFIG.serverVersion }
+          });
+        }
+
+        if (method === 'notifications/initialized') {
+          return new Response(null, { status: 202, headers: CORS_HEADERS });
+        }
+
+        if (method === 'ping') {
+          return jsonRpcResult(id, {});
+        }
+
+        if (method === 'tools/list') {
+          return jsonRpcResult(id, { tools: TOOLS });
+        }
+
+        if (method === 'tools/call') {
+          const toolName = String(params?.name || '');
+          const toolArgs = (params?.arguments && typeof params.arguments === 'object'
+            ? params.arguments
+            : {}) as Record<string, unknown>;
+          logEvent('mcp_tool_call', { toolName });
+          const result = await handleToolCall(toolName, toolArgs, env);
+          if (!result) return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`);
+          return jsonRpcResult(id, result);
+        }
+
+        return jsonRpcError(id, -32601, `Method not found: ${String(method)}`);
+      } catch {
+        return jsonRpcError(null, -32700, 'Parse error: expected valid JSON-RPC 2.0 payload');
+      }
+    }
+
+    return jsonResponse({ error: 'Not Found' }, 404);
+  }
+};

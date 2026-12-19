@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="CalibMCP Logo">
+  <rect width="256" height="256" rx="40" fill="#0A1D37"/>
+  <circle cx="128" cy="110" r="64" fill="none" stroke="#0EA5E9" stroke-width="10"/>
+  <circle cx="128" cy="110" r="40" fill="none" stroke="#CBD5E1" stroke-width="4" stroke-dasharray="10 7"/>
+  <line x1="128" y1="30" x2="128" y2="64" stroke="#F59E0B" stroke-width="9" stroke-linecap="round"/>
+  <line x1="128" y1="156" x2="128" y2="190" stroke="#F59E0B" stroke-width="9" stroke-linecap="round"/>
+  <line x1="48" y1="110" x2="82" y2="110" stroke="#F59E0B" stroke-width="9" stroke-linecap="round"/>
+  <line x1="174" y1="110" x2="208" y2="110" stroke="#F59E0B" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="128" cy="110" r="12" fill="#F59E0B"/>
+  <text x="128" y="228" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="30" font-weight="800" fill="#FFFFFF" letter-spacing="-0.5">CalibMCP</text>
+</svg>
