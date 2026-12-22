@@ -1,5 +1,6 @@
 import labsData from './data/labs.public.json';
 import summaryData from './data/summary.json';
+import scopeHighlightsData from './data/scope-highlights.public.json';
 import { CONFIG, withUtm } from './config';
 
 interface SatelliteLocation {
@@ -63,6 +64,7 @@ interface DisciplineSummary {
 interface SummaryData {
   source: string;
   sourceEndpoint: string;
+  sourceCounts?: Record<string, number>;
   ingestedAt: string;
   verifiedDate: string;
   standard: string;
@@ -80,6 +82,28 @@ interface SummaryData {
   statusCounts: Record<string, number>;
   states: StateSummary[];
   disciplines: DisciplineSummary[];
+}
+
+interface ScopeCapabilityHit {
+  key: string;
+  label: string;
+  pages: number[];
+}
+
+interface ScopeHighlightEntry {
+  pdfPages: number;
+  scannedPages: number;
+  extractedAt: string;
+  capabilities: ScopeCapabilityHit[];
+}
+
+interface ScopeHighlightsData {
+  source: string;
+  extractedAt: string;
+  totalParsed: number;
+  totalFailed: number;
+  capabilityCounts: Record<string, number>;
+  bySlug: Record<string, ScopeHighlightEntry>;
 }
 
 export interface Env {
@@ -149,6 +173,7 @@ async function forwardToIntentRouter(env: Env, payload: Record<string, unknown>)
 
 const labs = labsData as unknown as PublicLab[];
 const summary = summaryData as unknown as SummaryData;
+const scopeHighlights = scopeHighlightsData as unknown as ScopeHighlightsData;
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 const MAX_SEARCH_RESULTS = 5;
@@ -173,6 +198,39 @@ const INSTRUMENT_TO_DISCIPLINE_HINT: Array<{ terms: string[]; disciplineSlug: st
   { terms: ['radiation', 'dosimeter', 'geiger', 'ionizing', 'x-ray', 'survey meter', 'alpha', 'beta', 'gamma'], disciplineSlug: 'ionizing-radiation' }
 ];
 
+const CAPABILITY_KEYWORD_HINTS: Array<{ terms: string[]; capKeys: string[]; instrumentSlug?: string }> = [
+  { terms: ['torque', 'wrench'], capKeys: ['torque-wrench'], instrumentSlug: 'torque-wrench-calibration' },
+  { terms: ['cmm', 'coordinate measuring'], capKeys: ['cmm'], instrumentSlug: 'cmm-calibration' },
+  { terms: ['caliper', 'micrometer', 'height gage', 'height gauge'], capKeys: ['caliper-micrometer'], instrumentSlug: 'micrometer-caliper-calibration' },
+  { terms: ['gage block', 'gauge block'], capKeys: ['gage-block'], instrumentSlug: 'gage-block-calibration' },
+  { terms: ['thread', 'ring gage', 'plug gage', 'pin gage'], capKeys: ['thread-ring-plug'] },
+  { terms: ['optical comparator', 'vision system', 'laser tracker'], capKeys: ['optical-comparator'] },
+  { terms: ['pressure', 'manometer', 'baromet', 'vacuum'], capKeys: ['pressure-gauge'], instrumentSlug: 'pressure-gauge-calibration' },
+  { terms: ['deadweight', 'piston gauge'], capKeys: ['deadweight-tester'] },
+  { terms: ['scale', 'balance', 'weighing', 'mass standard'], capKeys: ['scale-balance'], instrumentSlug: 'scale-balance-calibration' },
+  { terms: ['load cell', 'force', 'dynamometer'], capKeys: ['force-load-cell'], instrumentSlug: 'force-load-cell-calibration' },
+  { terms: ['pipette', 'burett', 'volumetric', 'liquid handler'], capKeys: ['pipette-volumetric'], instrumentSlug: 'pipette-calibration' },
+  { terms: ['multimeter', 'dmm', 'voltmeter', 'ammeter', 'ohmmeter'], capKeys: ['multimeter'], instrumentSlug: 'multimeter-oscilloscope-calibration' },
+  { terms: ['oscilloscope', 'scope'], capKeys: ['oscilloscope'], instrumentSlug: 'multimeter-oscilloscope-calibration' },
+  { terms: ['process calibrator', 'multi-product calibrator', 'fluke'], capKeys: ['electrical-calibrator'] },
+  { terms: ['hipot', 'dielectric', 'insulation tester', 'megger'], capKeys: ['hipot-insulation'] },
+  { terms: ['thermocouple'], capKeys: ['thermocouple'], instrumentSlug: 'thermocouple-temperature-calibration' },
+  { terms: ['rtd', 'prt', 'sprt', 'thermometer', 'thermistor'], capKeys: ['rtd-prt'], instrumentSlug: 'thermocouple-temperature-calibration' },
+  { terms: ['oven', 'chamber', 'autoclave', 'incubator', 'freezer', 'thermal mapping', 'bath'], capKeys: ['oven-chamber'] },
+  { terms: ['humidity', 'hygrometer', 'dew point'], capKeys: ['humidity-hygrometer'] },
+  { terms: ['ir thermometer', 'infrared thermometer', 'thermal camera', 'pyrometer', 'blackbody'], capKeys: ['ir-thermometer'] },
+  { terms: ['frequency', 'timer', 'stopwatch', 'interval counter'], capKeys: ['frequency-timer'] },
+  { terms: ['tachometer', 'rpm', 'stroboscope'], capKeys: ['tachometer'] },
+  { terms: ['rf', 'spectrum analyzer', 'attenuator', 'signal generator'], capKeys: ['rf-spectrum-analyzer'], instrumentSlug: 'rf-spectrum-analyzer-calibration' },
+  { terms: ['network analyzer', 'vna', 'antenna'], capKeys: ['network-analyzer'], instrumentSlug: 'rf-spectrum-analyzer-calibration' },
+  { terms: ['accelerometer', 'vibration', 'shaker', 'exciter'], capKeys: ['accelerometer-vibration'], instrumentSlug: 'accelerometer-vibration-calibration' },
+  { terms: ['sound level', 'microphone', 'acoustic', 'spl', 'decibel', 'noise'], capKeys: ['sound-level-meter'] },
+  { terms: ['ph ', 'ph meter', 'conductivity', 'gas analyzer', 'viscometer', 'refractometer', 'dissolved oxygen'], capKeys: ['ph-conductivity'] },
+  { terms: ['lux', 'photometer', 'radiometer', 'uv meter', 'irradiance', 'luminance', 'spectrophotometer'], capKeys: ['photometry-uv'] },
+  { terms: ['radiation', 'dosimeter', 'survey meter', 'geiger', 'ionizing'], capKeys: ['radiation-dosimeter'] },
+  { terms: ['onsite', 'on-site', 'on site', 'field calibration'], capKeys: ['onsite-calibration'] }
+];
+
 const DISCIPLINE_BY_SLUG = new Map(summary.disciplines.map((d) => [d.slug, d]));
 const STATE_BY_CODE = new Map(summary.states.map((s) => [s.code, s]));
 
@@ -181,7 +239,7 @@ const TOOLS = [
     name: 'list_calibration_states_and_disciplines',
     title: 'List US ISO/IEC 17025 States & Calibration Disciplines',
     description:
-      'Get high-level verified ANAB ISO/IEC 17025:2017 US calibration coverage counts across states (HQ and US satellite branches) and all 10 official ANAB calibration disciplines, including active vs. non-active totals and directory links. Use this tool first for geographic/discipline overviews or state counts; use search_iso17025_labs to retrieve specific labs, or verify_certificate_status to check a known certificate number.',
+      'Get high-level verified ANAB & IAS ISO/IEC 17025:2017 US calibration coverage counts across states (HQ and US satellite branches) and all 10 official ANAB calibration disciplines, including sourceCounts, pdfIndexedLabs, active vs. non-active totals, and directory links. Use this tool first for geographic/discipline overviews or state counts; use search_iso17025_labs to retrieve specific labs, or verify_certificate_status to check a known certificate number.',
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -205,7 +263,7 @@ const TOOLS = [
     name: 'search_iso17025_labs',
     title: 'Search Verified US ISO/IEC 17025 Calibration Labs',
     description:
-      'Discover up to Top 5 verified ANAB ISO/IEC 17025:2017 US calibration laboratories matching optional state, discipline, and keyword filters (city, ZIP, lab name, additional category, or instrument type such as torque wrench, CMM, multimeter, or thermocouple). Returns certificate numbers, expiration dates, accreditation status, verified disciplines, and direct official ANAB Scope PDF URLs. Never returns private contact emails or fabricates CMC uncertainties. Use verify_certificate_status instead when checking one known certificate number; use submit_calibration_rfq only when the user explicitly asks to request quotes with buyer contact info.',
+      'Discover up to Top 5 verified ANAB & IAS ISO/IEC 17025:2017 US calibration laboratories matching optional state, discipline, and keyword filters (city, ZIP, lab name, source, additional category, or instrument type such as torque wrench, CMM, multimeter, thermocouple, or on-site calibration). Prioritizes labs with deterministic official Scope PDF capability matches and returns exact #page=X citation links, certificate numbers, expiration dates, accreditation status, and direct Scope PDF URLs. Never returns private contact emails or fabricates CMC uncertainties. Use verify_certificate_status instead when checking one known certificate number; use submit_calibration_rfq only when the user explicitly asks to request quotes with buyer contact info.',
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -251,9 +309,9 @@ const TOOLS = [
   },
   {
     name: 'verify_certificate_status',
-    title: 'Verify ANAB ISO/IEC 17025 Certificate Status',
+    title: 'Verify ANAB or IAS ISO/IEC 17025 Certificate Status',
     description:
-      'Audit and verify a specific laboratory or ANAB certificate number (e.g. "L2186", "AC-1568", "ACT-1265.02") against the official ANAB USA ISO/IEC 17025:2017 snapshot. Returns exact accreditation status (Active, Suspended, Withdrawn, Voluntary Withdrawal, or Inactive), effective_through date, days until expiration (when active), accredited disciplines, satellite branches, and official Scope PDF link. Use this tool for compliance/status checks of known labs or certificates; use search_iso17025_labs for open discovery.',
+      'Audit and verify a specific laboratory or ANAB/IAS certificate number (e.g. "L2186", "AC-1568", "ACT-1265.02", "CL-137") against the official ANAB & IAS USA ISO/IEC 17025:2017 snapshot. Returns exact accreditation status (Active, Suspended, Withdrawn, Voluntary Withdrawal, Inactive, or Expired), effective_through date, days until expiration (when active), accredited disciplines, PDF-cited capabilities with #page=X links, satellite branches, and official Scope PDF link. Use this tool for compliance/status checks of known labs or certificates; use search_iso17025_labs for open discovery.',
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -433,7 +491,39 @@ function daysUntilIso(isoDate: string | null): number | null {
   return Math.ceil(diffMs / 86400000);
 }
 
-function formatLabSummary(lab: PublicLab, matchType?: 'hq' | 'satellite') {
+function inferCapabilitiesFromKeyword(keyword: string): { capKeys: string[]; instrumentSlugs: string[] } {
+  const q = normalizeStr(keyword);
+  if (!q) return { capKeys: [], instrumentSlugs: [] };
+  const capKeys = new Set<string>();
+  const instrumentSlugs = new Set<string>();
+  for (const hint of CAPABILITY_KEYWORD_HINTS) {
+    if (hint.terms.some((t) => q.includes(t))) {
+      for (const k of hint.capKeys) capKeys.add(k);
+      if (hint.instrumentSlug) instrumentSlugs.add(hint.instrumentSlug);
+    }
+  }
+  return { capKeys: Array.from(capKeys), instrumentSlugs: Array.from(instrumentSlugs) };
+}
+
+function formatLabSummary(lab: PublicLab, matchType?: 'hq' | 'satellite', prioritizedCapKeys: string[] = []) {
+  const highlight = scopeHighlights.bySlug[lab.slug];
+  let verifiedPdfCapabilities: Array<Record<string, unknown>> = [];
+  if (highlight && highlight.capabilities.length > 0 && lab.scopePdfUrl) {
+    const prioSet = new Set(prioritizedCapKeys);
+    const ordered = [...highlight.capabilities].sort((a, b) => {
+      const aPrio = prioSet.has(a.key) ? 1 : 0;
+      const bPrio = prioSet.has(b.key) ? 1 : 0;
+      if (aPrio !== bPrio) return bPrio - aPrio;
+      return (a.pages[0] || 999) - (b.pages[0] || 999);
+    });
+    verifiedPdfCapabilities = ordered.slice(0, 6).map((c) => ({
+      key: c.key,
+      label: c.label,
+      pages: c.pages,
+      scopePdfPageUrl: `${lab.scopePdfUrl}#page=${c.pages[0]}`
+    }));
+  }
+
   const base: Record<string, unknown> = {
     name: lab.name,
     city: lab.city,
@@ -449,11 +539,15 @@ function formatLabSummary(lab: PublicLab, matchType?: 'hq' | 'satellite') {
     additionalCategories: lab.additionalCategories,
     satelliteCount: lab.satelliteCount,
     website: lab.website || null,
-    scopePdfUrl: lab.scopePdfUrl,
+    scopePdfUrl: lab.scopePdfUrl || null,
     profileUrl: withUtm(`${CONFIG.origin}/labs/${lab.slug}/`),
     source: lab.source,
     verifiedAt: lab.verifiedAt
   };
+  if (highlight) {
+    base.pdfPages = highlight.pdfPages;
+    base.verifiedPdfCapabilities = verifiedPdfCapabilities;
+  }
   if (matchType) base.locationMatch = matchType;
   return base;
 }
@@ -499,6 +593,8 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
 
     return toolOk({
       source: summary.source,
+      sourceCounts: summary.sourceCounts || { ANAB: summary.totals.labs },
+      pdfIndexedLabs: scopeHighlights.totalParsed,
       verifiedDate: summary.verifiedDate,
       standard: summary.standard,
       totals: summary.totals,
@@ -522,7 +618,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       })),
       directoryHomeUrl: withUtm(`${CONFIG.origin}/`),
       antiHallucinationNote:
-        'Source data is ANAB USA ISO/IEC 17025:2017 Calibration Labs only (excludes A2LA/IAS/NVLAP/PJLA). No private emails or synthetic CMC uncertainties are returned.'
+        'Source data covers ANAB & IAS USA ISO/IEC 17025:2017 Calibration Labs (excludes A2LA/NVLAP/PJLA). IAS labs do not carry ANAB discipline tags; use PDF-cited capabilities and official Scope PDFs. No private emails or synthetic CMC uncertainties are returned.'
     });
   }
 
@@ -555,9 +651,19 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
 
     const kw = normalizeStr(rawKeyword);
     const inferredDisciplineSlugs = kw ? inferDisciplinesFromKeyword(kw) : [];
+    const { capKeys: inferredCapKeys, instrumentSlugs: inferredInstrumentSlugs } = kw
+      ? inferCapabilitiesFromKeyword(kw)
+      : { capKeys: [], instrumentSlugs: [] };
+    const inferredCapKeySet = new Set(inferredCapKeys);
     const verifiedPartners = await fetchVerifiedPartners(env);
 
-    type ScoredLab = { lab: PublicLab; matchType: 'hq' | 'satellite'; score: number; partner?: VerifiedPartner };
+    type ScoredLab = {
+      lab: PublicLab;
+      matchType: 'hq' | 'satellite';
+      score: number;
+      partner?: VerifiedPartner;
+      matchedPdfCapKeys: string[];
+    };
     const matches: ScoredLab[] = [];
 
     for (const lab of labs) {
@@ -577,6 +683,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
 
       let score = matchType === 'hq' ? 20 : 10;
       if (lab.isActive) score += 10;
+      const matchedPdfCapKeys: string[] = [];
 
       if (kw) {
         const haystack = [
@@ -586,6 +693,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
           lab.stateName,
           lab.zip,
           lab.certificateNumber,
+          lab.source,
           ...lab.disciplines,
           ...lab.additionalCategories,
           ...lab.satellites.map((s) => `${s.name} ${s.city} ${s.state} ${s.zip}`)
@@ -596,8 +704,19 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
         const directTextMatch = haystack.includes(kw);
         const inferredDiscMatch = inferredDisciplineSlugs.some((slug) => lab.disciplineSlugs.includes(slug));
 
-        if (!directTextMatch && !inferredDiscMatch) continue;
+        const highlight = scopeHighlights.bySlug[lab.slug];
+        if (highlight && highlight.capabilities.length > 0) {
+          for (const cap of highlight.capabilities) {
+            if (inferredCapKeySet.has(cap.key) || cap.label.toLowerCase().includes(kw)) {
+              matchedPdfCapKeys.push(cap.key);
+            }
+          }
+        }
+        const pdfCapMatch = matchedPdfCapKeys.length > 0;
+
+        if (!directTextMatch && !pdfCapMatch && !inferredDiscMatch) continue;
         if (directTextMatch) score += 40;
+        if (pdfCapMatch) score += 55 + Math.min(matchedPdfCapKeys.length - 1, 2) * 10;
         if (lab.city.toLowerCase().includes(kw)) score += 15;
         if (lab.certificateNumber.toLowerCase() === kw) score += 60;
         if (inferredDiscMatch) score += 15;
@@ -609,7 +728,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       const partner = verifiedPartners.get(lab.certificateNumber.toUpperCase());
       if (partner && lab.isActive) score += 12;
 
-      matches.push({ lab, matchType, score, partner: lab.isActive ? partner : undefined });
+      matches.push({ lab, matchType, score, partner: lab.isActive ? partner : undefined, matchedPdfCapKeys });
     }
 
     matches.sort((a, b) => b.score - a.score || a.lab.name.localeCompare(b.lab.name));
@@ -629,6 +748,9 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
     if (resolvedDiscipline) {
       nextStepUrls.disciplinePage = withUtm(`${CONFIG.origin}/disciplines/${resolvedDiscipline.slug}/`);
     }
+    if (inferredInstrumentSlugs.length > 0) {
+      nextStepUrls.instrumentHubUrl = withUtm(`${CONFIG.origin}/instruments/${inferredInstrumentSlugs[0]}/`);
+    }
 
     const mappedHints = inferredDisciplineSlugs.map((slug) => DISCIPLINE_BY_SLUG.get(slug)?.anabName || slug);
 
@@ -640,13 +762,14 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
         discipline: resolvedDiscipline ? resolvedDiscipline.slug : null,
         keyword: rawKeyword || null,
         keywordMappedToAnabDisciplines: mappedHints,
+        keywordMatchedPdfCapabilities: inferredCapKeys,
         activeOnly,
         includeSatellites
       },
       totalMatchingLabs: matches.length,
       showingTop: topMatches.length,
       results: topMatches.map((m) => {
-        const formatted = formatLabSummary(m.lab, m.matchType);
+        const formatted = formatLabSummary(m.lab, m.matchType, m.matchedPdfCapKeys);
         if (m.partner) {
           formatted.partnerProgram = {
             verifiedDirectQuotePartner: true,
@@ -658,7 +781,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       }),
       nextStepUrls,
       antiHallucinationDisclaimer:
-        'Only verified ANAB metadata (certificate number, accreditation status, effective_through date, accredited discipline labels, and official Scope PDF URL) is returned. Specific CMC uncertainties and measurement ranges MUST be verified directly inside each linked ANAB Scope PDF before issuing a PO or audit record. No private lab emails are exposed; use submit_calibration_rfq to request quotes.'
+        'Only verified ANAB & IAS metadata (certificate number, accreditation status, effective_through date, accredited discipline labels, deterministic PDF keyword page citations, and official Scope PDF URL) is returned. Specific CMC uncertainties and measurement ranges MUST be verified directly inside each linked Scope PDF before issuing a PO or audit record. No private lab emails are exposed; use submit_calibration_rfq to request quotes.'
     });
   }
 
@@ -687,7 +810,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
         verifiedDate: summary.verifiedDate,
         query: { certificate_number: certRaw || null, lab_name: labNameRaw || null },
         message:
-          'No matching record found in the current ANAB USA ISO/IEC 17025:2017 Calibration Labs snapshot. This does NOT imply the certificate is invalid — the lab may be accredited by another body (e.g., A2LA, IAS, NVLAP, PJLA) or outside the USA.',
+          'No matching record found in the current ANAB & IAS USA ISO/IEC 17025:2017 Calibration Labs snapshot. This does NOT imply the certificate is invalid — the lab may be accredited by another body (e.g., A2LA, NVLAP, PJLA) or outside the USA.',
         directoryUrl: withUtm(`${CONFIG.origin}/`)
       });
     }
@@ -706,7 +829,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
         satellites: lab.satellites
       })),
       auditNote:
-        'Confirm live revocation or amendment updates directly against the official ANAB Scope PDF and search.anab.org prior to regulated ISO/FDA audits.'
+        'Confirm live revocation or amendment updates directly against the official Scope PDF and search.anab.org (ANAB) or iasonline.org (IAS) prior to regulated ISO/FDA audits.'
     });
   }
 

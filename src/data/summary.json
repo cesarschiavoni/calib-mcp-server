@@ -1,38 +1,39 @@
 {
-  "source": "ANAB (ANSI National Accreditation Board)",
+  "source": "ANAB + IAS (Official Public Directories)",
   "sourceEndpoint": "https://search.anab.org/index/searchorgs",
-  "ingestedAt": "2026-12-19T20:48:26.988Z",
-  "verifiedDate": "2026-12-19",
+  "ingestedAt": "2026-12-22T04:06:28.955Z",
+  "verifiedDate": "2026-12-22",
   "standard": "ISO/IEC 17025:2017",
   "totals": {
-    "labs": 446,
-    "activeLabs": 423,
-    "nonActiveLabs": 23,
+    "labs": 465,
+    "activeLabs": 441,
+    "nonActiveLabs": 24,
     "hqStates": 43,
     "statesInclSatellites": 45,
     "satelliteLocations": 98,
     "disciplines": 10,
     "stateDisciplinePairs": 325,
-    "labsWithScopePdf": 446
+    "labsWithScopePdf": 464
   },
   "statusCounts": {
-    "Active": 423,
+    "Active": 441,
     "Voluntary Withdrawal": 12,
     "Withdrawn": 8,
     "Suspended": 1,
-    "Inactive": 2
+    "Inactive": 2,
+    "Expired": 1
   },
   "states": [
     {
       "code": "CA",
       "name": "California",
       "slug": "california",
-      "hqLabCount": 48,
-      "activeHqLabCount": 44,
+      "hqLabCount": 57,
+      "activeHqLabCount": 53,
       "nonActiveHqLabCount": 4,
       "satelliteSiteCount": 11,
       "externalSatelliteLabCount": 3,
-      "totalAccessibleLabCount": 51,
+      "totalAccessibleLabCount": 60,
       "disciplineCounts": {
         "dimensional-metrology": 27,
         "electrical-dc-low-frequency": 30,
@@ -50,12 +51,12 @@
       "code": "OH",
       "name": "Ohio",
       "slug": "ohio",
-      "hqLabCount": 41,
-      "activeHqLabCount": 39,
+      "hqLabCount": 43,
+      "activeHqLabCount": 41,
       "nonActiveHqLabCount": 2,
       "satelliteSiteCount": 12,
       "externalSatelliteLabCount": 4,
-      "totalAccessibleLabCount": 45,
+      "totalAccessibleLabCount": 47,
       "disciplineCounts": {
         "mass-force-pressure-torque": 32,
         "chemical-quantities": 8,
@@ -93,12 +94,12 @@
       "code": "TX",
       "name": "Texas",
       "slug": "texas",
-      "hqLabCount": 26,
-      "activeHqLabCount": 23,
+      "hqLabCount": 27,
+      "activeHqLabCount": 24,
       "nonActiveHqLabCount": 3,
       "satelliteSiteCount": 10,
       "externalSatelliteLabCount": 5,
-      "totalAccessibleLabCount": 31,
+      "totalAccessibleLabCount": 32,
       "disciplineCounts": {
         "acoustics-and-vibration": 5,
         "chemical-quantities": 4,
@@ -115,12 +116,12 @@
       "code": "IN",
       "name": "Indiana",
       "slug": "indiana",
-      "hqLabCount": 26,
-      "activeHqLabCount": 24,
+      "hqLabCount": 27,
+      "activeHqLabCount": 25,
       "nonActiveHqLabCount": 2,
       "satelliteSiteCount": 6,
       "externalSatelliteLabCount": 3,
-      "totalAccessibleLabCount": 29,
+      "totalAccessibleLabCount": 30,
       "disciplineCounts": {
         "acoustics-and-vibration": 6,
         "chemical-quantities": 7,
@@ -154,6 +155,28 @@
       }
     },
     {
+      "code": "IL",
+      "name": "Illinois",
+      "slug": "illinois",
+      "hqLabCount": 22,
+      "activeHqLabCount": 21,
+      "nonActiveHqLabCount": 1,
+      "satelliteSiteCount": 2,
+      "externalSatelliteLabCount": 1,
+      "totalAccessibleLabCount": 23,
+      "disciplineCounts": {
+        "mass-force-pressure-torque": 16,
+        "chemical-quantities": 4,
+        "electrical-dc-low-frequency": 12,
+        "dimensional-metrology": 16,
+        "thermodynamic-temperature": 9,
+        "time-and-frequency": 10,
+        "acoustics-and-vibration": 3,
+        "electrical-rf-microwave": 3,
+        "photometry-and-radiometry": 4
+      }
+    },
+    {
       "code": "MA",
       "name": "Massachusetts",
       "slug": "massachusetts",
@@ -172,28 +195,6 @@
         "time-and-frequency": 6,
         "acoustics-and-vibration": 1,
         "electrical-rf-microwave": 1
-      }
-    },
-    {
-      "code": "IL",
-      "name": "Illinois",
-      "slug": "illinois",
-      "hqLabCount": 20,
-      "activeHqLabCount": 19,
-      "nonActiveHqLabCount": 1,
-      "satelliteSiteCount": 2,
-      "externalSatelliteLabCount": 1,
-      "totalAccessibleLabCount": 21,
-      "disciplineCounts": {
-        "mass-force-pressure-torque": 16,
-        "chemical-quantities": 4,
-        "electrical-dc-low-frequency": 12,
-        "dimensional-metrology": 16,
-        "thermodynamic-temperature": 9,
-        "time-and-frequency": 10,
-        "acoustics-and-vibration": 3,
-        "electrical-rf-microwave": 3,
-        "photometry-and-radiometry": 4
       }
     },
     {
@@ -241,6 +242,28 @@
       }
     },
     {
+      "code": "AZ",
+      "name": "Arizona",
+      "slug": "arizona",
+      "hqLabCount": 11,
+      "activeHqLabCount": 11,
+      "nonActiveHqLabCount": 0,
+      "satelliteSiteCount": 3,
+      "externalSatelliteLabCount": 3,
+      "totalAccessibleLabCount": 14,
+      "disciplineCounts": {
+        "electrical-dc-low-frequency": 9,
+        "electrical-rf-microwave": 4,
+        "dimensional-metrology": 12,
+        "mass-force-pressure-torque": 9,
+        "thermodynamic-temperature": 8,
+        "time-and-frequency": 8,
+        "acoustics-and-vibration": 3,
+        "chemical-quantities": 1,
+        "photometry-and-radiometry": 2
+      }
+    },
+    {
       "code": "MN",
       "name": "Minnesota",
       "slug": "minnesota",
@@ -285,25 +308,25 @@
       }
     },
     {
-      "code": "AZ",
-      "name": "Arizona",
-      "slug": "arizona",
-      "hqLabCount": 9,
-      "activeHqLabCount": 9,
-      "nonActiveHqLabCount": 0,
-      "satelliteSiteCount": 3,
-      "externalSatelliteLabCount": 3,
+      "code": "CO",
+      "name": "Colorado",
+      "slug": "colorado",
+      "hqLabCount": 8,
+      "activeHqLabCount": 7,
+      "nonActiveHqLabCount": 1,
+      "satelliteSiteCount": 5,
+      "externalSatelliteLabCount": 4,
       "totalAccessibleLabCount": 12,
       "disciplineCounts": {
-        "electrical-dc-low-frequency": 9,
+        "acoustics-and-vibration": 4,
+        "chemical-quantities": 2,
+        "electrical-dc-low-frequency": 8,
         "electrical-rf-microwave": 4,
-        "dimensional-metrology": 12,
+        "dimensional-metrology": 6,
         "mass-force-pressure-torque": 9,
-        "thermodynamic-temperature": 8,
-        "time-and-frequency": 8,
-        "acoustics-and-vibration": 3,
-        "chemical-quantities": 1,
-        "photometry-and-radiometry": 2
+        "photometry-and-radiometry": 4,
+        "thermodynamic-temperature": 6,
+        "time-and-frequency": 8
       }
     },
     {
@@ -351,37 +374,15 @@
       }
     },
     {
-      "code": "CO",
-      "name": "Colorado",
-      "slug": "colorado",
-      "hqLabCount": 7,
-      "activeHqLabCount": 7,
-      "nonActiveHqLabCount": 0,
-      "satelliteSiteCount": 5,
-      "externalSatelliteLabCount": 4,
-      "totalAccessibleLabCount": 11,
-      "disciplineCounts": {
-        "acoustics-and-vibration": 4,
-        "chemical-quantities": 2,
-        "electrical-dc-low-frequency": 8,
-        "electrical-rf-microwave": 4,
-        "dimensional-metrology": 6,
-        "mass-force-pressure-torque": 9,
-        "photometry-and-radiometry": 4,
-        "thermodynamic-temperature": 6,
-        "time-and-frequency": 8
-      }
-    },
-    {
       "code": "VA",
       "name": "Virginia",
       "slug": "virginia",
-      "hqLabCount": 10,
-      "activeHqLabCount": 10,
+      "hqLabCount": 11,
+      "activeHqLabCount": 11,
       "nonActiveHqLabCount": 0,
       "satelliteSiteCount": 1,
       "externalSatelliteLabCount": 1,
-      "totalAccessibleLabCount": 11,
+      "totalAccessibleLabCount": 12,
       "disciplineCounts": {
         "acoustics-and-vibration": 2,
         "chemical-quantities": 3,
@@ -5207,5 +5208,9 @@
       "totalLabCount": 1,
       "activeLabCount": 1
     }
-  ]
+  ],
+  "sourceCounts": {
+    "ANAB": 446,
+    "IAS": 19
+  }
 }

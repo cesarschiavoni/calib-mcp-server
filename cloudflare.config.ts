@@ -8,7 +8,8 @@ export default defineConfig({
     domains: ["mcp.calibmcp.com"],
     env: {
       // Created via: .\node_modules\.bin\cf.cmd kv namespaces create --title "calib-mcp-leads"
-      LEADS_KV: bindings.kv({ id: "84255e9fbd314cdc86f124299b79b122" })
+      LEADS_KV: bindings.kv({ id: "84255e9fbd314cdc86f124299b79b122" }),
+      INTENT_ROUTER_URL: bindings.text("https://router.calibmcp.com")
     },
     observability: {
       enabled: true,

@@ -1,3 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const SUMMARY = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'src', 'data', 'summary.json'), 'utf8'));
+const EXPECTED_TOTAL = SUMMARY.totals.labs;
+
 const BASE_URL = process.env.MCP_BASE_URL || 'http://127.0.0.1:8787';
 const MCP_URL = `${BASE_URL}/mcp`;
 
@@ -32,7 +41,7 @@ async function main() {
   const infoRes = await fetch(`${BASE_URL}/`);
   assert(infoRes.status === 200, `GET / expected 200, got ${infoRes.status}`);
   const info = await infoRes.json();
-  assert(info.dataset.totalLabs === 446, `Expected 446 labs, got ${info.dataset.totalLabs}`);
+  assert(info.dataset.totalLabs === EXPECTED_TOTAL && EXPECTED_TOTAL >= 465, `Expected ${EXPECTED_TOTAL} (>=465) labs, got ${info.dataset.totalLabs}`);
   console.log(`[PASS] GET / -> ${info.name} v${info.version} (${info.dataset.totalLabs} labs, ${info.dataset.activeLabs} active)`);
 
   // 2. GET /.well-known/openai-apps-challenge
@@ -84,7 +93,9 @@ async function main() {
   // 7. list_calibration_states_and_disciplines (national + OH)
   const { json: sumAll } = await rpc('tools/call', { name: 'list_calibration_states_and_disciplines', arguments: {} });
   assert(sumAll.result.structuredContent && sumAll.result.content[0].type === 'text', 'Missing structuredContent/content');
-  assert(sumAll.result.structuredContent.totals.labs === 446, 'Expected 446 labs in summary');
+  assert(sumAll.result.structuredContent.totals.labs === EXPECTED_TOTAL, `Expected ${EXPECTED_TOTAL} labs in summary`);
+  assert(sumAll.result.structuredContent.sourceCounts?.IAS === 19, 'Expected 19 IAS labs in sourceCounts');
+  assert(sumAll.result.structuredContent.pdfIndexedLabs >= 430, 'Expected >=430 pdfIndexedLabs');
   assertNoEmails('list_calibration_states_and_disciplines', sumAll.result.structuredContent);
 
   const { json: sumOh } = await rpc('tools/call', { name: 'list_calibration_states_and_disciplines', arguments: { state: 'OH' } });
@@ -109,8 +120,9 @@ async function main() {
   });
   const txRes = searchTx.result.structuredContent;
   assert(txRes.results.length > 0 && txRes.query.keywordMappedToAnabDisciplines.includes('Mass and Mass Related'), 'Torque wrench mapping failed');
+  assert(txRes.results.some((r) => Array.isArray(r.verifiedPdfCapabilities) && r.verifiedPdfCapabilities.some((c) => String(c.scopePdfPageUrl || '').includes('#page='))), 'Expected verifiedPdfCapabilities with #page= URL in TX torque wrench results');
   assertNoEmails('search_iso17025_labs TX', txRes);
-  console.log(`[PASS] search_iso17025_labs (OH dimensional: ${ohRes.totalMatchingLabs} total / top ${ohRes.showingTop}; TX torque: ${txRes.totalMatchingLabs} total)`);
+  console.log(`[PASS] search_iso17025_labs (OH dimensional: ${ohRes.totalMatchingLabs} total / top ${ohRes.showingTop}; TX torque: ${txRes.totalMatchingLabs} total w/ PDF #page citations)`);
 
   // 9. verify_certificate_status (Active, shared branch, Withdrawn, not found)
   const { json: vActive } = await rpc('tools/call', { name: 'verify_certificate_status', arguments: { certificate_number: 'L2186' } });
@@ -125,7 +137,13 @@ async function main() {
 
   const { json: vMissing } = await rpc('tools/call', { name: 'verify_certificate_status', arguments: { certificate_number: 'FAKE-9999' } });
   assert(vMissing.result.structuredContent.found === false, 'FAKE-9999 should not be found');
-  console.log('[PASS] verify_certificate_status (Active L2186, Shared ACT-1265.02 x2, Withdrawn AC-1568, Unknown FAKE-9999)');
+
+  const { json: vIasActive } = await rpc('tools/call', { name: 'verify_certificate_status', arguments: { certificate_number: 'CL-137' } });
+  assert(vIasActive.result.structuredContent.found === true && vIasActive.result.structuredContent.records[0].source === 'IAS' && vIasActive.result.structuredContent.records[0].isActive === true, 'CL-137 active IAS check failed');
+
+  const { json: vIasExpired } = await rpc('tools/call', { name: 'verify_certificate_status', arguments: { certificate_number: 'CL-157' } });
+  assert(vIasExpired.result.structuredContent.found === true && vIasExpired.result.structuredContent.records[0].source === 'IAS' && vIasExpired.result.structuredContent.records[0].isActive === false, 'CL-157 expired IAS check failed');
+  console.log('[PASS] verify_certificate_status (Active L2186, Shared ACT-1265.02 x2, Withdrawn AC-1568, IAS Active CL-137, IAS Expired CL-157, Unknown FAKE-9999)');
 
   // 10. submit_calibration_rfq
   const { json: rfqRes } = await rpc('tools/call', {
