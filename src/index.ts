@@ -171,6 +171,42 @@ async function forwardToIntentRouter(env: Env, payload: Record<string, unknown>)
   }
 }
 
+async function capturePostHogEvent(
+  event: string,
+  distinctId: string,
+  properties: Record<string, unknown>
+): Promise<void> {
+  if (!CONFIG.posthogKey) return;
+  const cleanProps: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(properties)) {
+    if (v !== undefined) cleanProps[k] = v;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    await fetch(`${CONFIG.posthogHost}/capture/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        api_key: CONFIG.posthogKey,
+        event,
+        distinct_id: distinctId,
+        properties: {
+          site_project: 'calibmcp',
+          source: 'mcp_worker',
+          $lib: 'cloudflare-worker',
+          ...cleanProps
+        }
+      })
+    });
+  } catch {
+    // Non-blocking: never affect Worker responses
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const labs = labsData as unknown as PublicLab[];
 const summary = summaryData as unknown as SummaryData;
 const scopeHighlights = scopeHighlightsData as unknown as ScopeHighlightsData;
@@ -1016,6 +1052,14 @@ export default {
         });
 
         logEvent('web_lead_saved', { leadId, leadType: leadTypeRaw, state: record.state });
+        ctx.waitUntil(
+          capturePostHogEvent('web_lead_submitted', 'web-lead-anonymous', {
+            lead_type: leadTypeRaw,
+            state: record.state,
+            turnaround: record.turnaroundNeeded,
+            has_certificate: Boolean(record.certificateNumber)
+          })
+        );
         if (env.INTENT_ROUTER_URL && env.INTENT_ROUTER_KEY) {
           ctx.waitUntil(
             forwardToIntentRouter(env, {
@@ -1106,6 +1150,18 @@ export default {
           logEvent('mcp_tool_call', { toolName });
           const result = await handleToolCall(toolName, toolArgs, env, ctx);
           if (!result) return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`);
+          const sessionId = request.headers.get('Mcp-Session-Id') || 'mcp-anonymous';
+          ctx.waitUntil(
+            capturePostHogEvent('mcp_tool_call', sessionId, {
+              tool_name: toolName,
+              is_error: Boolean((result as { isError?: boolean }).isError),
+              state: typeof toolArgs.state === 'string' ? toolArgs.state.slice(0, 40) : undefined,
+              discipline: typeof toolArgs.discipline === 'string' ? toolArgs.discipline.slice(0, 60) : undefined,
+              has_keyword: Boolean(toolArgs.keyword),
+              has_certificate: Boolean(toolArgs.certificate_number),
+              turnaround: typeof toolArgs.turnaround_needed === 'string' ? toolArgs.turnaround_needed.slice(0, 40) : undefined
+            })
+          );
           return jsonRpcResult(id, result);
         }
 

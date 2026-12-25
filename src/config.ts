@@ -13,7 +13,10 @@ export const CONFIG = {
   supportEmail: 'support@calibmcp.com',
   utmCampaign: 'calib_mcp',
   /** Token issued by OpenAI Platform during domain verification. */
-  openaiAppsChallenge: 'SKnmQOgn8-EN7izjEu6xt_TSVlzS-4CdJsCpGTpItDE'
+  openaiAppsChallenge: 'SKnmQOgn8-EN7izjEu6xt_TSVlzS-4CdJsCpGTpItDE',
+  /** PostHog public project API key (US Cloud); leave empty to disable. */
+  posthogKey: 'phc_uWNVjRje3pxJRyp6Ze6DgN3gmEbqvPoHmhMsv7LNLY7x',
+  posthogHost: 'https://us.i.posthog.com'
 } as const;
 
 export const UTM_QUERY = `utm_source=mcp&utm_medium=ai_agent&utm_campaign=${CONFIG.utmCampaign}`;
