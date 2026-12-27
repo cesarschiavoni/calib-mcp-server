@@ -218,8 +218,46 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store'
 };
+
+const isolateRateBuckets = new Map<string, { count: number; expiresAt: number }>();
+
+async function checkEdgeRateLimit(ip: string, bucket: string, limit: number, windowSec: number): Promise<boolean> {
+  const now = Date.now();
+  const windowId = Math.floor(now / (windowSec * 1000));
+  const cacheKey = `https://rate-limit.internal/${bucket}/${encodeURIComponent(ip)}/${windowId}`;
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (cache) {
+      const req = new Request(cacheKey);
+      const hit = await cache.match(req);
+      const current = hit ? Number((await hit.text()).trim()) || 0 : 0;
+      if (current >= limit) return false;
+      await cache.put(
+        req,
+        new Response(String(current + 1), {
+          headers: { 'Cache-Control': `public, max-age=${windowSec}` }
+        })
+      );
+      return true;
+    }
+  } catch {
+    // Fallback to isolate map
+  }
+  const existing = isolateRateBuckets.get(cacheKey);
+  if (!existing || now >= existing.expiresAt) {
+    isolateRateBuckets.set(cacheKey, { count: 1, expiresAt: now + windowSec * 1000 });
+    return true;
+  }
+  if (existing.count >= limit) return false;
+  existing.count += 1;
+  return true;
+}
 
 const INSTRUMENT_TO_DISCIPLINE_HINT: Array<{ terms: string[]; disciplineSlug: string }> = [
   { terms: ['torque', 'wrench', 'pressure', 'gauge', 'deadweight', 'force', 'load cell', 'balance', 'scale', 'mass', 'weight', 'pipette', 'vacuum', 'manometer', 'flow'], disciplineSlug: 'mass-force-pressure-torque' },
@@ -1013,8 +1051,20 @@ export default {
 
     // Web form lead / RFQ / Lab Claim ingestion (NO public GET route to protect privacy)
     if ((url.pathname === '/lead' || url.pathname === '/lead/') && request.method === 'POST') {
+      const contentLen = Number(request.headers.get('content-length') || '0');
+      if (contentLen > 16384) {
+        return jsonResponse({ ok: false, error: 'Payload too large.' }, 413);
+      }
+      const clientIp = request.headers.get('cf-connecting-ip') || 'unknown';
+      const allowed = await checkEdgeRateLimit(clientIp, 'calib-lead', 5, 600);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Rate limit exceeded. Please wait a few minutes.' }, 429);
+      }
       try {
         const data = (await request.json()) as Record<string, unknown>;
+        if (data.website_hp) {
+          return jsonResponse({ ok: true, saved: true }, 200);
+        }
         const email = String(data.email || '').trim().toLowerCase();
         if (!email.includes('@') || !email.includes('.') || email.length > 160) {
           return jsonResponse({ ok: false, error: 'Please provide a valid work email address.' }, 400);
@@ -1147,6 +1197,13 @@ export default {
           const toolArgs = (params?.arguments && typeof params.arguments === 'object'
             ? params.arguments
             : {}) as Record<string, unknown>;
+          if (toolName === 'submit_calibration_rfq') {
+            const clientIp = request.headers.get('cf-connecting-ip') || 'unknown';
+            const allowed = await checkEdgeRateLimit(clientIp, 'calib-lead', 5, 600);
+            if (!allowed) {
+              return jsonRpcResult(id, toolErr('Rate limit exceeded. Please wait a few minutes before submitting another RFQ.'));
+            }
+          }
           logEvent('mcp_tool_call', { toolName });
           const result = await handleToolCall(toolName, toolArgs, env, ctx);
           if (!result) return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`);
