@@ -1,6 +1,7 @@
 import labsData from './data/labs.public.json';
 import summaryData from './data/summary.json';
 import scopeHighlightsData from './data/scope-highlights.public.json';
+import cmcExcerptsData from './data/cmc-excerpts.public.json';
 import { CONFIG, withUtm } from './config';
 
 interface SatelliteLocation {
@@ -106,6 +107,34 @@ interface ScopeHighlightsData {
   bySlug: Record<string, ScopeHighlightEntry>;
 }
 
+interface CmcExcerptItem {
+  text: string;
+  units: string[];
+  cues: string[];
+  page: number;
+}
+
+interface CmcExcerptEntry {
+  certificateNumber: string;
+  source: string;
+  totalPages: number;
+  excerpts: CmcExcerptItem[];
+}
+
+interface CmcExcerptsData {
+  source: string;
+  verifiedAt: string;
+  totalCachedPdfs: number;
+  totalParsedLabs: number;
+  labsWithExcerpts: number;
+  totalExcerpts: number;
+  scannedImageOnlyLabs: number;
+  uncachedLabs: number;
+  failedLabs: number;
+  disclaimer: string;
+  bySlug: Record<string, CmcExcerptEntry>;
+}
+
 export interface Env {
   LEADS_KV: {
     put: (key: string, value: string, options?: { metadata?: Record<string, string | number | boolean> }) => Promise<void>;
@@ -154,8 +183,9 @@ async function fetchVerifiedPartners(env: Env): Promise<Map<string, VerifiedPart
 
 async function forwardToIntentRouter(env: Env, payload: Record<string, unknown>): Promise<void> {
   if (!env.INTENT_ROUTER_URL || !env.INTENT_ROUTER_KEY) return;
+  const routerBase = env.INTENT_ROUTER_URL.replace(/\/+$/, '');
   try {
-    const res = await fetch(`${env.INTENT_ROUTER_URL}/v1/ingest`, {
+    const res = await fetch(`${routerBase}/v1/ingest`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -164,10 +194,12 @@ async function forwardToIntentRouter(env: Env, payload: Record<string, unknown>)
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
-      logEvent('intent_router_error', { status: res.status });
+      logEvent('intent_router_error', { status: res.status, intentId: payload.intent_id });
+    } else {
+      logEvent('intent_router_forwarded', { status: res.status, intentId: payload.intent_id });
     }
   } catch (err) {
-    logEvent('intent_router_failed', { error: String(err) });
+    logEvent('intent_router_failed', { error: String(err), intentId: payload.intent_id });
   }
 }
 
@@ -210,6 +242,7 @@ async function capturePostHogEvent(
 const labs = labsData as unknown as PublicLab[];
 const summary = summaryData as unknown as SummaryData;
 const scopeHighlights = scopeHighlightsData as unknown as ScopeHighlightsData;
+const cmcExcerpts = cmcExcerptsData as unknown as CmcExcerptsData;
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 const MAX_SEARCH_RESULTS = 5;
@@ -337,7 +370,7 @@ const TOOLS = [
     name: 'search_iso17025_labs',
     title: 'Search Verified US ISO/IEC 17025 Calibration Labs',
     description:
-      'Discover up to Top 5 verified ANAB & IAS ISO/IEC 17025:2017 US calibration laboratories matching optional state, discipline, and keyword filters (city, ZIP, lab name, source, additional category, or instrument type such as torque wrench, CMM, multimeter, thermocouple, or on-site calibration). Prioritizes labs with deterministic official Scope PDF capability matches and returns exact #page=X citation links, certificate numbers, expiration dates, accreditation status, and direct Scope PDF URLs. Never returns private contact emails or fabricates CMC uncertainties. Use verify_certificate_status instead when checking one known certificate number; use submit_calibration_rfq only when the user explicitly asks to request quotes with buyer contact info.',
+      'Discover up to Top 5 verified ANAB & IAS ISO/IEC 17025:2017 US calibration laboratories matching optional state, discipline, and keyword filters (city, ZIP, lab name, source, additional category, instrument type, or concrete CMC ranges/units such as "torque 2000 ft-lb", "8.5 digit multimeter", "RF", "CMM", or on-site calibration). Prioritizes labs with deterministic official Scope PDF capability and sanitized CMC excerpt matches, returning exact #page=X citation links, certificate numbers, expiration dates, accreditation status, and direct Scope PDF URLs. Never returns private contact emails or fabricates CMC uncertainties. Use verify_certificate_status instead when checking one known certificate number; use submit_calibration_rfq only when the user explicitly asks to request quotes with buyer contact info.',
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -579,7 +612,167 @@ function inferCapabilitiesFromKeyword(keyword: string): { capKeys: string[]; ins
   return { capKeys: Array.from(capKeys), instrumentSlugs: Array.from(instrumentSlugs) };
 }
 
-function formatLabSummary(lab: PublicLab, matchType?: 'hq' | 'satellite', prioritizedCapKeys: string[] = []) {
+const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'lab', 'labs', 'calibration', 'iso', '17025', 'cert', 'certified', 'accredited', 'near', 'need', 'to', 'of', 'in', 'up']);
+
+function normalizeUnitToken(raw: string): string {
+  const s = raw.toLowerCase().replace(/\u00b5|\u03bc/g, 'u').replace(/[\s·_]/g, '-').replace(/ω/g, 'ohm');
+  if (/^(?:ft-lbf?|lbf?-ft|ftlb)$/.test(s)) return 'ft-lb';
+  if (/^(?:in-lbf?|lbf?-in|inlb)$/.test(s)) return 'in-lb';
+  if (/^(?:oz-in|in-oz)$/.test(s)) return 'oz-in';
+  if (/^(?:n-m|nm)$/.test(s)) return 'nm';
+  if (/^(?:ohms?)$/.test(s)) return 'ohm';
+  if (/^(?:deg-?f|°f)$/.test(s)) return 'degf';
+  if (/^(?:deg-?c|°c)$/.test(s)) return 'degc';
+  if (/^(?:psi[ag]?)$/.test(s)) return 'psi';
+  if (/^(?:lbs?)$/.test(s)) return 'lb';
+  return s;
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsTerm(haystack: string, term: string): boolean {
+  if (!term) return false;
+  if (term.length <= 3 && /^[a-z0-9]+$/.test(term)) {
+    return new RegExp(`\\b${escapeRegex(term)}\\b`, 'i').test(haystack);
+  }
+  return haystack.includes(term);
+}
+
+interface ParsedCmcQuery {
+  lower: string;
+  compact: string;
+  tokens: string[];
+  normUnits: string[];
+  numbers: number[];
+}
+
+function parseCmcQuery(raw: string): ParsedCmcQuery {
+  const lower = normalizeStr(raw);
+  const compact = lower.replace(/(\d)[\s,](?=\d{3}\b)/g, '$1');
+  const normUnits = new Set<string>();
+  const unitHits = compact.match(/(?:ft[\s·\-]?lbf?|lbf?[\s·\-]?ft|in[\s·\-]?lbf?|lbf?[\s·\-]?in|oz[\s·\-]?in|n[\s·\-]?m|psi[ag]?|kpa|mpa|mbar|bar|inhg|mmhg|torr|kgf|gf|kg|mg|lbs?|oz|μm|µm|um|μin|µin|uin|mm|cm|nm|kv|mv|vdc|vac|ma|μa|µa|ua|adc|aac|kω|mω|gω|mω|ω|ohms?|khz|mhz|ghz|hz|dbm|db|ph|rh|rpm|hrc|hrb|hra|hv|hbw|hk|ml|μl|µl|gpm|cfm|scfm|lux|°\s?[cf]|deg\s?[cf])\b/gi) || [];
+  for (const u of unitHits) normUnits.add(normalizeUnitToken(u));
+
+  const numbers: number[] = [];
+  const numMatches = compact.match(/\d+(?:\.\d+)?/g) || [];
+  for (const n of numMatches) {
+    const val = Number(n);
+    if (Number.isFinite(val)) numbers.push(val);
+  }
+
+  const rawTokens = compact
+    .replace(/\b(?:ft[\s·\-]?lbf?|lbf?[\s·\-]?ft|in[\s·\-]?lbf?|lbf?[\s·\-]?in|oz[\s·\-]?in)\b/gi, ' ')
+    .split(/[^a-z0-9.]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !STOP_WORDS.has(t) && !/^\d+(?:\.\d+)?$/.test(t));
+
+  // Preserve compound model/precision phrases like "8.5 digit"
+  const tokens = Array.from(new Set(rawTokens));
+  if (/\b8\.5\s*digit\b/i.test(lower)) tokens.push('8.5 digit');
+  if (/\b6\.5\s*digit\b/i.test(lower)) tokens.push('6.5 digit');
+  if (/\b7\.5\s*digit\b/i.test(lower)) tokens.push('7.5 digit');
+
+  return { lower, compact, tokens, normUnits: Array.from(normUnits), numbers };
+}
+
+function excerptCoversNumber(textCompact: string, target: number): 'exact' | 'range' | null {
+  if (new RegExp(`(?<![\\d.])${escapeRegex(String(target))}(?![\\d.])`).test(textCompact)) {
+    return 'exact';
+  }
+  const rangeRe = /(-?\d+(?:\.\d+)?)\s*(?:to|–|—|-)\s*(-?\d+(?:\.\d+)?)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = rangeRe.exec(textCompact)) !== null) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      if (hi > lo && target >= lo && target <= hi) return 'range';
+    }
+  }
+  const upToRe = /up\s+to\s+(\d+(?:\.\d+)?)/gi;
+  while ((m = upToRe.exec(textCompact)) !== null) {
+    const hi = Number(m[1]);
+    if (Number.isFinite(hi) && target > 0 && target <= hi) return 'range';
+  }
+  return null;
+}
+
+function matchCmcExcerpts(
+  entry: CmcExcerptEntry | undefined,
+  parsed: ParsedCmcQuery
+): { matched: CmcExcerptItem[]; bestScore: number } {
+  if (!entry || entry.excerpts.length === 0) return { matched: [], bestScore: 0 };
+  const scored: Array<{ ex: CmcExcerptItem; score: number }> = [];
+
+  for (const ex of entry.excerpts) {
+    const textLower = ex.text.toLowerCase();
+    const textCompact = textLower.replace(/(\d)[\s,](?=\d{3}\b)/g, '$1');
+    const cuesLower = ex.cues.map((c) => c.toLowerCase());
+    const normUnitsSet = new Set(ex.units.map((u) => normalizeUnitToken(u)));
+    let score = 0;
+    let wordHits = 0;
+    let unitHits = 0;
+    let numHits = 0;
+
+    if (parsed.compact.length >= 3 && containsTerm(textCompact, parsed.compact)) {
+      score += 80;
+    }
+
+    for (const tok of parsed.tokens) {
+      if (cuesLower.some((c) => c === tok || containsTerm(c, tok))) {
+        score += 24;
+        wordHits++;
+      } else if (containsTerm(textCompact, tok)) {
+        score += 14;
+        wordHits++;
+      }
+    }
+
+    for (const u of parsed.normUnits) {
+      if (normUnitsSet.has(u)) {
+        score += 22;
+        unitHits++;
+      } else if (containsTerm(textCompact.replace(/[\s·_]/g, '-'), u)) {
+        score += 14;
+        unitHits++;
+      }
+    }
+
+    if (parsed.numbers.length > 0 && (wordHits > 0 || unitHits > 0 || parsed.tokens.length === 0)) {
+      for (const n of parsed.numbers) {
+        const hit = excerptCoversNumber(textCompact, n);
+        if (hit === 'exact') {
+          score += 25;
+          numHits++;
+        } else if (hit === 'range' && (unitHits > 0 || parsed.normUnits.length === 0)) {
+          score += 20;
+          numHits++;
+        }
+      }
+    }
+
+    // Require meaningful signal: either direct phrase/token/cue match or unit+number match
+    if (score >= 14 && (wordHits > 0 || (unitHits > 0 && (numHits > 0 || parsed.tokens.length === 0)))) {
+      scored.push({ ex, score });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.ex.page - b.ex.page);
+  return {
+    matched: scored.slice(0, 5).map((s) => s.ex),
+    bestScore: scored.length > 0 ? scored[0].score : 0
+  };
+}
+
+function formatLabSummary(
+  lab: PublicLab,
+  matchType?: 'hq' | 'satellite',
+  prioritizedCapKeys: string[] = [],
+  matchedCmcExcerpts?: CmcExcerptItem[]
+) {
   const highlight = scopeHighlights.bySlug[lab.slug];
   let verifiedPdfCapabilities: Array<Record<string, unknown>> = [];
   if (highlight && highlight.capabilities.length > 0 && lab.scopePdfUrl) {
@@ -597,6 +790,14 @@ function formatLabSummary(lab: PublicLab, matchType?: 'hq' | 'satellite', priori
       scopePdfPageUrl: `${lab.scopePdfUrl}#page=${c.pages[0]}`
     }));
   }
+
+  const cmcEntry = cmcExcerpts.bySlug[lab.slug];
+  const cmcToReturn =
+    matchedCmcExcerpts && matchedCmcExcerpts.length > 0
+      ? matchedCmcExcerpts
+      : cmcEntry
+        ? cmcEntry.excerpts.slice(0, matchedCmcExcerpts ? 3 : 6)
+        : [];
 
   const base: Record<string, unknown> = {
     name: lab.name,
@@ -621,6 +822,16 @@ function formatLabSummary(lab: PublicLab, matchType?: 'hq' | 'satellite', priori
   if (highlight) {
     base.pdfPages = highlight.pdfPages;
     base.verifiedPdfCapabilities = verifiedPdfCapabilities;
+  }
+  if (cmcEntry) {
+    base.cmcExcerptCount = cmcEntry.excerpts.length;
+    base.cmcExcerpts = cmcToReturn.map((ex) => ({
+      text: ex.text,
+      units: ex.units,
+      cues: ex.cues,
+      page: ex.page,
+      scopePdfPageUrl: lab.scopePdfUrl ? `${lab.scopePdfUrl}#page=${ex.page}` : null
+    }));
   }
   if (matchType) base.locationMatch = matchType;
   return base;
@@ -669,6 +880,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       source: summary.source,
       sourceCounts: summary.sourceCounts || { ANAB: summary.totals.labs },
       pdfIndexedLabs: scopeHighlights.totalParsed,
+      cmcIndexedLabs: cmcExcerpts.labsWithExcerpts,
       verifiedDate: summary.verifiedDate,
       standard: summary.standard,
       totals: summary.totals,
@@ -724,6 +936,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
     }
 
     const kw = normalizeStr(rawKeyword);
+    const parsedCmcQuery = kw ? parseCmcQuery(rawKeyword) : null;
     const inferredDisciplineSlugs = kw ? inferDisciplinesFromKeyword(kw) : [];
     const { capKeys: inferredCapKeys, instrumentSlugs: inferredInstrumentSlugs } = kw
       ? inferCapabilitiesFromKeyword(kw)
@@ -737,8 +950,10 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       score: number;
       partner?: VerifiedPartner;
       matchedPdfCapKeys: string[];
+      matchedCmcExcerpts: CmcExcerptItem[];
     };
     const matches: ScoredLab[] = [];
+    let cmcMatchedLabCount = 0;
 
     for (const lab of labs) {
       if (activeOnly && !lab.isActive) continue;
@@ -758,8 +973,9 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       let score = matchType === 'hq' ? 20 : 10;
       if (lab.isActive) score += 10;
       const matchedPdfCapKeys: string[] = [];
+      let matchedCmcExcerpts: CmcExcerptItem[] = [];
 
-      if (kw) {
+      if (kw && parsedCmcQuery) {
         const haystack = [
           lab.name,
           lab.city,
@@ -788,9 +1004,17 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
         }
         const pdfCapMatch = matchedPdfCapKeys.length > 0;
 
-        if (!directTextMatch && !pdfCapMatch && !inferredDiscMatch) continue;
+        const cmcRes = matchCmcExcerpts(cmcExcerpts.bySlug[lab.slug], parsedCmcQuery);
+        const cmcMatch = cmcRes.matched.length > 0;
+        if (cmcMatch) {
+          matchedCmcExcerpts = cmcRes.matched;
+          cmcMatchedLabCount++;
+        }
+
+        if (!directTextMatch && !pdfCapMatch && !cmcMatch && !inferredDiscMatch) continue;
         if (directTextMatch) score += 40;
         if (pdfCapMatch) score += 55 + Math.min(matchedPdfCapKeys.length - 1, 2) * 10;
+        if (cmcMatch) score += 45 + Math.min(cmcRes.bestScore, 80);
         if (lab.city.toLowerCase().includes(kw)) score += 15;
         if (lab.certificateNumber.toLowerCase() === kw) score += 60;
         if (inferredDiscMatch) score += 15;
@@ -802,7 +1026,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       const partner = verifiedPartners.get(lab.certificateNumber.toUpperCase());
       if (partner && lab.isActive) score += 12;
 
-      matches.push({ lab, matchType, score, partner: lab.isActive ? partner : undefined, matchedPdfCapKeys });
+      matches.push({ lab, matchType, score, partner: lab.isActive ? partner : undefined, matchedPdfCapKeys, matchedCmcExcerpts });
     }
 
     matches.sort((a, b) => b.score - a.score || a.lab.name.localeCompare(b.lab.name));
@@ -837,13 +1061,14 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
         keyword: rawKeyword || null,
         keywordMappedToAnabDisciplines: mappedHints,
         keywordMatchedPdfCapabilities: inferredCapKeys,
+        keywordMatchedCmcLabs: cmcMatchedLabCount,
         activeOnly,
         includeSatellites
       },
       totalMatchingLabs: matches.length,
       showingTop: topMatches.length,
       results: topMatches.map((m) => {
-        const formatted = formatLabSummary(m.lab, m.matchType, m.matchedPdfCapKeys);
+        const formatted = formatLabSummary(m.lab, m.matchType, m.matchedPdfCapKeys, m.matchedCmcExcerpts);
         if (m.partner) {
           formatted.partnerProgram = {
             verifiedDirectQuotePartner: true,
