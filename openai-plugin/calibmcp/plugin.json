@@ -1,10 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "calibmcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Search and verify 446 ANAB-accredited ISO/IEC 17025:2017 US calibration laboratories with official Scope PDFs and submit structured calibration RFQs directly from AI chat.",
   "author": {
-    "name": "CalibMCP",
+    "name": "Cesar Fernando Schiavoni",
     "email": "support@calibmcp.com",
     "url": "https://calibmcp.com"
   },
@@ -25,7 +25,7 @@
         "displayName": "CalibMCP",
         "shortDescription": "ISO 17025 lab finder & RFQ",
         "longDescription": "CalibMCP connects engineers, procurement teams, and quality managers to 446 verified ANAB-accredited ISO/IEC 17025:2017 US calibration laboratories across 43 headquarters states (45 states including 98 US satellite sites) and 10 calibration disciplines. Search by state, discipline, or instrument type, verify live accreditation status and expiration dates with direct links to official ANAB Scope PDFs, and submit structured calibration RFQs without leaving the conversation.",
-        "developerName": "CalibMCP",
+        "developerName": "Cesar Fernando Schiavoni",
         "category": "Productivity",
         "capabilities": [
           "Search ISO 17025 labs & scopes",
@@ -98,7 +98,7 @@
       },
       "publication": {
         "countries": ["US"],
-        "release_notes": "Initial public release of CalibMCP MCP v2 covering 446 verified ANAB USA ISO/IEC 17025:2017 calibration labs with official Scope PDFs and chat-native RFQ submission."
+        "release_notes": "v1.0.1: Updated verified individual developer attribution (Cesar Fernando Schiavoni) for CalibMCP MCP v2 covering 446 verified ANAB USA ISO/IEC 17025:2017 calibration labs."
       }
     }
   }
