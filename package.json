@@ -1,7 +1,7 @@
 {
   "name": "calib-mcp-server",
   "version": "2.0.0",
-  "description": "Agent-Native Streamable HTTP MCP v2 server for verified ANAB ISO/IEC 17025 US calibration laboratories (CalibMCP).",
+  "description": "Agent-Native Streamable HTTP MCP v2 server for verified ANAB & IAS ISO/IEC 17025:2017 US calibration laboratories with PDF-cited CMC scopes and RFQ routing (CalibMCP).",
   "type": "module",
   "license": "MIT",
   "homepage": "https://calibmcp.com/mcp/",
