@@ -81,14 +81,22 @@ async function main() {
   assert(Array.isArray(tools) && tools.length === 4, `Expected 4 tools, got ${tools?.length}`);
   for (const t of tools) {
     assert(t.title && t.title.length > 5, `Tool ${t.name} missing title`);
-    assert(t.annotations && typeof t.annotations.readOnlyHint === 'boolean', `Tool ${t.name} missing annotations`);
+    assert(t.annotations && t.annotations.title === t.title, `Tool ${t.name} missing annotations.title`);
+    assert(typeof t.annotations.readOnlyHint === 'boolean', `Tool ${t.name} missing annotations`);
     assert(typeof t.annotations.destructiveHint === 'boolean', `Tool ${t.name} missing destructiveHint`);
     assert(typeof t.annotations.idempotentHint === 'boolean', `Tool ${t.name} missing idempotentHint`);
     assert(typeof t.annotations.openWorldHint === 'boolean', `Tool ${t.name} missing openWorldHint`);
+    assert(t.outputSchema && t.outputSchema.type === 'object' && Object.keys(t.outputSchema.properties || {}).length >= 4, `Tool ${t.name} missing valid outputSchema`);
+    for (const [propName, propDef] of Object.entries(t.inputSchema?.properties || {})) {
+      assert(typeof propDef.description === 'string' && propDef.description.length > 5, `Tool ${t.name}.${propName} missing description`);
+      assert(Array.isArray(propDef.examples) && propDef.examples.length > 0, `Tool ${t.name}.${propName} missing examples`);
+    }
   }
+  const searchTool = tools.find((t) => t.name === 'search_iso17025_labs');
+  assert(Array.isArray(searchTool?.inputSchema?.properties?.discipline?.enum) && searchTool.inputSchema.properties.discipline.enum.length === 10, 'search_iso17025_labs.discipline must define 10-slug enum');
   const rfqTool = tools.find((t) => t.name === 'submit_calibration_rfq');
   assert(rfqTool.annotations.readOnlyHint === false, 'submit_calibration_rfq must have readOnlyHint=false');
-  console.log('[PASS] tools/list (4 tools with titles & complete annotations)');
+  console.log('[PASS] tools/list (4 tools with titles, complete annotations, outputSchema, examples & 10-slug discipline enum)');
 
   // 7. list_calibration_states_and_disciplines (national + OH)
   const { json: sumAll } = await rpc('tools/call', { name: 'list_calibration_states_and_disciplines', arguments: {} });

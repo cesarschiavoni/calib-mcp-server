@@ -346,8 +346,9 @@ const TOOLS = [
     name: 'list_calibration_states_and_disciplines',
     title: 'List US ISO/IEC 17025 States & Calibration Disciplines',
     description:
-      'Get high-level verified ANAB & IAS ISO/IEC 17025:2017 US calibration coverage counts across states (HQ and US satellite branches) and all 10 official ANAB calibration disciplines, including sourceCounts, pdfIndexedLabs, active vs. non-active totals, and directory links. Use this tool first for geographic/discipline overviews or state counts; use search_iso17025_labs to retrieve specific labs, or verify_certificate_status to check a known certificate number.',
+      'Get high-level verified ANAB & IAS ISO/IEC 17025:2017 US calibration coverage counts across states (HQ and US satellite branches) and all 10 official ANAB calibration disciplines, including sourceCounts, pdfIndexedLabs, cmcIndexedLabs, active vs. non-active totals, and directory links. Empty/error behavior: if state is unrecognized, returns { isError: true, content } listing available 2-letter US state codes. Use this tool first for geographic/discipline overviews or state counts; use search_iso17025_labs to retrieve specific labs, or verify_certificate_status to check a known certificate number.',
     annotations: {
+      title: 'List US ISO/IEC 17025 States & Calibration Disciplines',
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
@@ -361,8 +362,30 @@ const TOOLS = [
           type: 'string',
           minLength: 2,
           maxLength: 40,
+          examples: ['TX', 'OH', 'CA', 'Texas'],
           description: 'Optional US state filter (2-letter code like "TX", "OH", "CA", or full name like "Texas") to inspect discipline counts available in that state.'
         }
+      }
+    },
+    outputSchema: {
+      type: 'object',
+      required: ['source', 'verifiedDate', 'standard'],
+      additionalProperties: true,
+      properties: {
+        source: { type: 'string', description: 'Official accreditation directory source label.' },
+        verifiedDate: { type: 'string', description: 'ISO date of verified dataset snapshot (YYYY-MM-DD).' },
+        standard: { type: 'string', description: 'Accreditation standard identifier (ISO/IEC 17025:2017).' },
+        sourceCounts: { type: 'object', additionalProperties: { type: 'number' }, description: 'Lab counts broken down by accreditation body (ANAB, IAS).' },
+        pdfIndexedLabs: { type: 'number', description: 'Total labs with indexed official Scope PDF capability highlights.' },
+        cmcIndexedLabs: { type: 'number', description: 'Total labs with deterministic sanitized CMC parameter excerpts.' },
+        totals: { type: 'object', additionalProperties: { type: 'number' }, description: 'National dataset coverage totals (labs, activeLabs, nonActiveLabs, hqStates, statesInclSatellites, satelliteLocations, disciplines, stateDisciplinePairs, labsWithScopePdf).' },
+        statusCounts: { type: 'object', additionalProperties: { type: 'number' }, description: 'Lab counts grouped by official accreditation status.' },
+        state: { type: 'object', additionalProperties: true, description: 'Single-state summary returned when state filter is supplied.' },
+        states: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'State-level coverage summaries across all US states with accessible labs.' },
+        disciplines: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Calibration discipline summaries and directory URLs.' },
+        directoryHomeUrl: { type: 'string', description: 'UTM-tagged CalibMCP directory homepage URL.' },
+        note: { type: 'string', description: 'Scope verification guidance note for single-state results.' },
+        antiHallucinationNote: { type: 'string', description: 'Scope limitation and data integrity note for national results.' }
       }
     }
   },
@@ -370,8 +393,9 @@ const TOOLS = [
     name: 'search_iso17025_labs',
     title: 'Search Verified US ISO/IEC 17025 Calibration Labs',
     description:
-      'Discover up to Top 5 verified ANAB & IAS ISO/IEC 17025:2017 US calibration laboratories matching optional state, discipline, and keyword filters (city, ZIP, lab name, source, additional category, instrument type, or concrete CMC ranges/units such as "torque 2000 ft-lb", "8.5 digit multimeter", "RF", "CMM", or on-site calibration). Prioritizes labs with deterministic official Scope PDF capability and sanitized CMC excerpt matches, returning exact #page=X citation links, certificate numbers, expiration dates, accreditation status, and direct Scope PDF URLs. Never returns private contact emails or fabricates CMC uncertainties. Use verify_certificate_status instead when checking one known certificate number; use submit_calibration_rfq only when the user explicitly asks to request quotes with buyer contact info.',
+      'Discover up to Top 5 verified ANAB & IAS ISO/IEC 17025:2017 US calibration laboratories matching optional state, discipline, and keyword filters (city, ZIP, lab name, source, additional category, instrument type, or concrete CMC ranges/units such as "torque 2000 ft-lb", "8.5 digit multimeter", "RF", "CMM", or on-site calibration). Prioritizes labs with deterministic official Scope PDF capability and sanitized CMC excerpt matches, returning exact #page=X citation links, certificate numbers, expiration dates, accreditation status, and direct Scope PDF URLs. Never returns private contact emails or fabricates CMC uncertainties. Empty/error behavior: valid filters with no matches return { totalMatchingLabs: 0, showingTop: 0, results: [] }; unrecognized state or discipline returns { isError: true, content } with valid codes/slugs. Use verify_certificate_status instead when checking one known certificate number; use submit_calibration_rfq only when the user explicitly asks to request quotes with buyer contact info.',
     annotations: {
+      title: 'Search Verified US ISO/IEC 17025 Calibration Labs',
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
@@ -385,32 +409,83 @@ const TOOLS = [
           type: 'string',
           minLength: 2,
           maxLength: 40,
+          examples: ['TX', 'OH', 'CA'],
           description: 'Optional US state filter (2-letter code like "OH", "CA", "TX", or full state name like "Ohio").'
         },
         discipline: {
           type: 'string',
           minLength: 2,
           maxLength: 60,
-          description:
-            'Optional calibration discipline slug or name (e.g. "dimensional-metrology", "mass-force-pressure-torque", "electrical-dc-low-frequency", "thermodynamic-temperature", "time-and-frequency", "chemical-quantities", "electrical-rf-microwave", "acoustics-and-vibration", "photometry-and-radiometry", "ionizing-radiation").'
+          enum: [
+            'dimensional-metrology',
+            'mass-force-pressure-torque',
+            'electrical-dc-low-frequency',
+            'thermodynamic-temperature',
+            'time-and-frequency',
+            'chemical-quantities',
+            'electrical-rf-microwave',
+            'acoustics-and-vibration',
+            'photometry-and-radiometry',
+            'ionizing-radiation'
+          ],
+          examples: ['dimensional-metrology', 'mass-force-pressure-torque', 'electrical-rf-microwave'],
+          description: 'Optional canonical calibration discipline slug (note: IAS-accredited labs do not carry ANAB discipline tags; omit this field and use keyword to search across both ANAB and IAS).'
         },
         keyword: {
           type: 'string',
           minLength: 1,
           maxLength: 120,
+          examples: ['torque wrench 2000 ft-lb', 'Houston', 'CMM', '45215', 'CL-137'],
           description:
-            'Optional keyword matching city (e.g. "Cincinnati"), ZIP prefix (e.g. "45215"), lab name, certificate number, additional ANAB category (e.g. "3D Measurement", "Mechanical Testing"), or instrument term (e.g. "torque wrench", mapped transparently to ANAB discipline).'
+            'Optional keyword matching city (e.g. "Houston"), ZIP prefix (e.g. "45215"), lab name, ANAB/IAS certificate number, additional category (e.g. "3D Measurement", "Mechanical Testing"), instrument term, or CMC unit/range.'
         },
         active_only: {
           type: 'boolean',
           default: true,
-          description: 'When true (default), return Active ANAB accreditations only. Set false to include Withdrawn, Voluntary Withdrawal, Inactive, or Suspended records for audit checks.'
+          examples: [true, false],
+          description: 'When true (default), return Active ANAB & IAS accreditations only. Set false to include Withdrawn, Voluntary Withdrawal, Inactive, Expired, or Suspended records for audit checks.'
         },
         include_satellites: {
           type: 'boolean',
           default: true,
-          description: 'When filtering by state, also include labs headquartered in another state that maintain an ANAB-listed US satellite site in that state (default: true).'
+          examples: [true, false],
+          description: 'When filtering by state, also include labs headquartered in another state that maintain an ANAB or IAS-listed US satellite site in that state (default: true).'
         }
+      }
+    },
+    outputSchema: {
+      type: 'object',
+      required: ['source', 'verifiedDate', 'query', 'totalMatchingLabs', 'showingTop', 'results', 'nextStepUrls', 'antiHallucinationDisclaimer'],
+      additionalProperties: true,
+      properties: {
+        source: { type: 'string', description: 'Official accreditation directory source label.' },
+        verifiedDate: { type: 'string', description: 'ISO date of verified dataset snapshot (YYYY-MM-DD).' },
+        query: { type: 'object', additionalProperties: true, description: 'Normalized query parameters and inferred discipline/capability/CMC match stats.' },
+        totalMatchingLabs: { type: 'number', description: 'Total number of matching labs (0 when no labs match).' },
+        showingTop: { type: 'number', description: 'Number of labs returned in results (max 5).' },
+        results: {
+          type: 'array',
+          description: 'Up to Top 5 matching calibration laboratories ordered by relevance.',
+          items: {
+            type: 'object',
+            additionalProperties: true,
+            properties: {
+              name: { type: 'string' },
+              city: { type: 'string' },
+              state: { type: 'string' },
+              certificateNumber: { type: 'string' },
+              accreditationStatus: { type: 'string' },
+              isActive: { type: 'boolean' },
+              scopePdfUrl: { type: ['string', 'null'] },
+              profileUrl: { type: 'string' },
+              source: { type: 'string' },
+              verifiedPdfCapabilities: { type: 'array', items: { type: 'object', additionalProperties: true } },
+              cmcExcerpts: { type: 'array', items: { type: 'object', additionalProperties: true } }
+            }
+          }
+        },
+        nextStepUrls: { type: 'object', additionalProperties: { type: 'string' }, description: 'UTM-tagged CalibMCP directory links for broader browsing.' },
+        antiHallucinationDisclaimer: { type: 'string', description: 'Verification disclaimer reminding buyers to confirm CMC ranges in linked Scope PDFs.' }
       }
     }
   },
@@ -418,8 +493,9 @@ const TOOLS = [
     name: 'verify_certificate_status',
     title: 'Verify ANAB or IAS ISO/IEC 17025 Certificate Status',
     description:
-      'Audit and verify a specific laboratory or ANAB/IAS certificate number (e.g. "L2186", "AC-1568", "ACT-1265.02", "CL-137") against the official ANAB & IAS USA ISO/IEC 17025:2017 snapshot. Returns exact accreditation status (Active, Suspended, Withdrawn, Voluntary Withdrawal, Inactive, or Expired), effective_through date, days until expiration (when active), accredited disciplines, PDF-cited capabilities with #page=X links, satellite branches, and official Scope PDF link. Use this tool for compliance/status checks of known labs or certificates; use search_iso17025_labs for open discovery.',
+      'Audit and verify a specific laboratory or ANAB/IAS certificate number (e.g. "L2186", "AC-1568", "ACT-1265.02", "CL-137") against the official ANAB & IAS USA ISO/IEC 17025:2017 snapshot. Returns exact accreditation status (Active, Suspended, Withdrawn, Voluntary Withdrawal, Inactive, or Expired), effective_through date, days until expiration (when active), accredited disciplines, PDF-cited capabilities with #page=X links, satellite branches, and official Scope PDF link. Empty/error behavior: if neither certificate_number nor lab_name is supplied, returns { isError: true, content }; if no matching lab exists in the snapshot, returns { found: false, message, directoryUrl } without implying invalidity (may be A2LA/NVLAP/PJLA). Use search_iso17025_labs for open discovery.',
     annotations: {
+      title: 'Verify ANAB or IAS ISO/IEC 17025 Certificate Status',
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
@@ -433,14 +509,32 @@ const TOOLS = [
           type: 'string',
           minLength: 2,
           maxLength: 40,
-          description: 'ANAB certificate number (e.g. "L2186", "AC-1568", "ACT-1265.02"). Provide this or lab_name (at least one required).'
+          examples: ['L2186', 'AC-1568', 'ACT-1265.02', 'CL-137'],
+          description: 'ANAB or IAS certificate number (e.g. "L2186" for ANAB, "CL-137" for IAS). Provide this or lab_name (at least one required).'
         },
         lab_name: {
           type: 'string',
           minLength: 2,
           maxLength: 120,
+          examples: ['Southwest Calibration Service', '3D Engineering Solutions'],
           description: 'Full or partial laboratory name (e.g. "3D Engineering Solutions") when the certificate number is unknown. Provide this or certificate_number.'
         }
+      }
+    },
+    outputSchema: {
+      type: 'object',
+      required: ['found', 'source', 'verifiedDate', 'query'],
+      additionalProperties: true,
+      properties: {
+        found: { type: 'boolean', description: 'Whether at least one matching ANAB or IAS record was found.' },
+        matchCount: { type: 'number', description: 'Total matched lab/branch records (present when found=true).' },
+        source: { type: 'string', description: 'Official accreditation directory source label.' },
+        verifiedDate: { type: 'string', description: 'ISO date of verified dataset snapshot (YYYY-MM-DD).' },
+        query: { type: 'object', additionalProperties: true, description: 'Echoed certificate_number and lab_name inputs.' },
+        records: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Up to 10 matched certificate records including status, expiration, PDF URLs, and satellites.' },
+        auditNote: { type: 'string', description: 'Compliance reminder to check live registries prior to regulated audits.' },
+        message: { type: 'string', description: 'Explanation returned when found=false.' },
+        directoryUrl: { type: 'string', description: 'Directory homepage URL returned when found=false.' }
       }
     }
   },
@@ -448,8 +542,9 @@ const TOOLS = [
     name: 'submit_calibration_rfq',
     title: 'Submit Calibration Request for Quote (RFQ)',
     description:
-      'Submit a structured ISO/IEC 17025 calibration Request for Quote (RFQ) directly into the CalibMCP dispatch queue (Cloudflare KV) on behalf of the buyer. Side effects: stores the submitted business contact details and instrument list internally for matching ($0 charged, no automatic payment or external email sent directly from this tool, never exposes private lab emails). Validates any optional target ANAB certificate numbers against the official registry and returns an RFQ confirmation ID. Call this tool ONLY when the user explicitly requests to submit a quote and supplies company, contact_name, email, state, and instruments_summary.',
+      'Submit a structured ISO/IEC 17025 calibration Request for Quote (RFQ) directly into the CalibMCP dispatch queue (Cloudflare KV) on behalf of the buyer. Side effects: stores the submitted business contact details and instrument list internally for matching ($0 charged, no automatic payment or external email sent directly from this tool, never exposes private lab emails). Validates any optional target ANAB or IAS certificate numbers against the official registry and returns an RFQ confirmation ID. Empty/error behavior: missing required fields, invalid email, or rate-limit hit (>5/10min per IP) returns { isError: true, content }; unrecognized target certificates are listed in unmatchedTargetCertificates while valid ones appear in matchedTargetLabs. Call this tool ONLY when the user explicitly requests to submit a quote and supplies company, contact_name, email, state, and instruments_summary.',
     annotations: {
+      title: 'Submit Calibration Request for Quote (RFQ)',
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
@@ -464,12 +559,14 @@ const TOOLS = [
           type: 'string',
           minLength: 2,
           maxLength: 160,
+          examples: ['Acme Precision Manufacturing LLC'],
           description: 'Requesting company or organization legal/trade name (e.g. "Acme Precision Manufacturing LLC").'
         },
         contact_name: {
           type: 'string',
           minLength: 2,
           maxLength: 120,
+          examples: ['Jane Doe'],
           description: 'Full name of the buyer, engineer, or quality manager submitting the RFQ (e.g. "Jane Doe").'
         },
         email: {
@@ -477,38 +574,78 @@ const TOOLS = [
           format: 'email',
           minLength: 5,
           maxLength: 160,
+          examples: ['buyer@company.com'],
           description: 'Work email address to receive quote responses (e.g. "buyer@company.com"). Never published publicly.'
         },
         state: {
           type: 'string',
           minLength: 2,
           maxLength: 40,
+          examples: ['OH', 'TX', 'CA'],
           description: 'US state where instruments are located — 2-letter code (e.g. "OH") or full state name (e.g. "Ohio").'
         },
         zip: {
           type: 'string',
           minLength: 3,
           maxLength: 20,
+          examples: ['45215', '77477'],
           description: 'Optional 5-digit US ZIP code (e.g. "45215") for regional pickup or onsite calibration matching.'
         },
         instruments_summary: {
           type: 'string',
           minLength: 5,
           maxLength: 2000,
-          description: 'Structured summary of instruments, quantities, measurement ranges, tolerances/as-found-as-left requirements, and target due date (e.g. "6x digital calipers 0-6 in, 2x torque wrenches 50-250 ft-lb; need ISO/IEC 17025 certs within 2 weeks").'
+          examples: ['6x digital calipers 0-6 in, 2x torque wrenches 50-250 ft-lb; need ISO/IEC 17025 certs within 2 weeks'],
+          description: 'Structured summary of instruments, quantities, measurement ranges, tolerances/as-found-as-left requirements, and target due date.'
         },
         target_lab_certificates: {
           type: 'array',
           maxItems: 10,
           items: { type: 'string', minLength: 2, maxLength: 40 },
-          description: 'Optional list of ANAB certificate numbers (e.g. ["L2186"]) to validate against the registry and prioritize during RFQ matching.'
+          examples: [['L2186'], ['L2165', 'CL-137']],
+          description: 'Optional list of ANAB or IAS certificate numbers (e.g. ["L2186", "CL-137"]) to validate against the registry and prioritize during RFQ matching.'
         },
         turnaround_needed: {
           type: 'string',
           default: 'standard',
           enum: ['standard', 'expedited_5_days', 'emergency_48h', 'onsite'],
+          examples: ['standard', 'expedited_5_days', 'onsite'],
           description: 'Preferred calibration turnaround or onsite service requirement: "standard" (7-10 business days, default), "expedited_5_days" (3-5 days), "emergency_48h" (24-48 hours), or "onsite" (calibration at buyer facility).'
         }
+      }
+    },
+    outputSchema: {
+      type: 'object',
+      required: [
+        'ok',
+        'rfqId',
+        'status',
+        'routerQueued',
+        'chargedTodayUsd',
+        'company',
+        'state',
+        'turnaroundNeeded',
+        'matchedTargetLabs',
+        'unmatchedTargetCertificates',
+        'receivedAt',
+        'nextStepUrls',
+        'message'
+      ],
+      additionalProperties: true,
+      properties: {
+        ok: { type: 'boolean', description: 'True when the RFQ was persisted successfully.' },
+        rfqId: { type: 'string', description: 'Generated RFQ tracking ID (RFQ-YYYYMMDD-XXXXXXXX).' },
+        status: { type: 'string', description: 'Dispatch queue status (received_pending_dispatch).' },
+        routerQueued: { type: 'boolean', description: 'Whether the RFQ was queued for intent-router dispatch.' },
+        chargedTodayUsd: { type: 'number', description: 'Amount charged upon submission (always 0).' },
+        company: { type: 'string', description: 'Submitted company name.' },
+        state: { type: 'string', description: 'Resolved US state code.' },
+        turnaroundNeeded: { type: 'string', description: 'Requested turnaround tier.' },
+        matchedTargetLabs: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Target certificates matched in the official ANAB & IAS registry.' },
+        unmatchedTargetCertificates: { type: 'array', items: { type: 'string' }, description: 'Target certificates not found in the current snapshot.' },
+        receivedAt: { type: 'string', description: 'UTC ISO timestamp of submission.' },
+        nextStepUrls: { type: 'object', additionalProperties: { type: 'string' }, description: 'Follow-up CalibMCP directory URLs.' },
+        message: { type: 'string', description: 'Human-readable confirmation summary.' }
       }
     }
   }
@@ -844,7 +981,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       const st = resolveState(rawState);
       if (!st) {
         return toolErr(
-          `No ANAB ISO/IEC 17025 calibration labs found for state "${rawState}". Available states: ${summary.states.map((s) => s.code).sort().join(', ')}.`
+          `No ANAB & IAS ISO/IEC 17025 calibration labs found for state "${rawState}". Available states: ${summary.states.map((s) => s.code).sort().join(', ')}.`
         );
       }
       const disciplinesInState = summary.disciplines
@@ -872,7 +1009,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
           statePageUrl: withUtm(`${CONFIG.origin}/states/${st.slug}/`)
         },
         disciplines: disciplinesInState,
-        note: 'Counts reflect headquarters labs plus external labs with ANAB-listed US satellite branches in this state. Always check the official ANAB Scope PDF for exact measurement ranges and CMCs.'
+        note: 'Counts reflect headquarters labs plus external labs with ANAB or IAS-listed US satellite branches in this state. Always check the official ANAB or IAS Scope PDF for exact measurement ranges and CMCs.'
       });
     }
 
@@ -920,7 +1057,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
       resolvedState = resolveState(rawState);
       if (!resolvedState) {
         return toolErr(
-          `State "${rawState}" has no ANAB ISO/IEC 17025 calibration labs in the current directory. Available state codes: ${summary.states.map((s) => s.code).sort().join(', ')}.`
+          `State "${rawState}" has no ANAB & IAS ISO/IEC 17025 calibration labs in the current directory. Available state codes: ${summary.states.map((s) => s.code).sort().join(', ')}.`
         );
       }
     }
@@ -1088,7 +1225,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, env: 
     const certRaw = typeof args.certificate_number === 'string' ? args.certificate_number.trim() : '';
     const labNameRaw = typeof args.lab_name === 'string' ? args.lab_name.trim() : '';
     if (!certRaw && !labNameRaw) {
-      return toolErr('Provide at least certificate_number or lab_name to verify ANAB ISO/IEC 17025 status.');
+      return toolErr('Provide at least certificate_number or lab_name to verify ANAB or IAS ISO/IEC 17025 status.');
     }
 
     const certNorm = certRaw.toLowerCase().replace(/\s+/g, '');
